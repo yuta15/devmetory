@@ -1,0 +1,459 @@
+{
+  "file_rules": [
+    {
+      "category": "generated",
+      "parents": [
+        ".git",
+        ".mypy_cache",
+        ".next",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".venv",
+        "__pycache__",
+        "coverage",
+        "dist",
+        "node_modules",
+        "site-packages",
+        "venv"
+      ]
+    },
+    {
+      "category": "generated",
+      "suffixes": [
+        ".pyc",
+        ".pyo"
+      ]
+    },
+    {
+      "category": "agent_guide",
+      "names": [
+        "agents.md",
+        "claude.md",
+        "gemini.md",
+        "copilot-instructions.md"
+      ]
+    },
+    {
+      "category": "agent_guide",
+      "pairs": [
+        [
+          ".github",
+          "instructions"
+        ]
+      ]
+    },
+    {
+      "category": "skill",
+      "names": [
+        "skill.md"
+      ]
+    },
+    {
+      "category": "skill",
+      "pairs": [
+        [
+          ".agents",
+          "skills"
+        ],
+        [
+          ".agent",
+          "skills"
+        ],
+        [
+          ".codex",
+          "skills"
+        ],
+        [
+          ".claude",
+          "skills"
+        ]
+      ]
+    },
+    {
+      "category": "agent_definition",
+      "pairs": [
+        [
+          ".agents",
+          "agents"
+        ],
+        [
+          ".agent",
+          "agents"
+        ],
+        [
+          ".codex",
+          "agents"
+        ],
+        [
+          ".claude",
+          "agents"
+        ],
+        [
+          ".github",
+          "agents"
+        ]
+      ]
+    },
+    {
+      "category": "agent_definition",
+      "name_regex": "\\.agent\\.md$"
+    },
+    {
+      "category": "ci",
+      "pairs": [
+        [
+          ".github",
+          "workflows"
+        ],
+        [
+          ".gitea",
+          "workflows"
+        ],
+        [
+          ".github",
+          "actions"
+        ]
+      ]
+    },
+    {
+      "category": "ci",
+      "names": [
+        ".gitlab-ci.yml",
+        "jenkinsfile",
+        "azure-pipelines.yml",
+        ".travis.yml",
+        "bitbucket-pipelines.yml"
+      ]
+    },
+    {
+      "category": "ci",
+      "parents": [
+        ".circleci"
+      ]
+    },
+    {
+      "category": "infrastructure",
+      "name_regex": "^(dockerfile|compose\\.|docker-compose\\.)"
+    },
+    {
+      "category": "infrastructure",
+      "names": [
+        "chart.yaml",
+        "values.yaml"
+      ],
+      "parents": [
+        "charts"
+      ]
+    },
+    {
+      "category": "infrastructure",
+      "suffixes": [
+        ".tf",
+        ".tfvars",
+        ".hcl"
+      ]
+    },
+    {
+      "category": "infrastructure",
+      "parents": [
+        "terraform",
+        "kubernetes",
+        "k8s",
+        "helm",
+        "ansible"
+      ]
+    },
+    {
+      "category": "infrastructure",
+      "parents": [
+        "infra",
+        "infrastructure",
+        "manifests"
+      ],
+      "scope": "inside_cwd"
+    },
+    {
+      "category": "dependency",
+      "names": [
+        "build.gradle",
+        "build.gradle.kts",
+        "bun.lock",
+        "bun.lockb",
+        "cargo.lock",
+        "cargo.toml",
+        "composer.json",
+        "gemfile",
+        "gemfile.lock",
+        "go.mod",
+        "go.sum",
+        "package-lock.json",
+        "package.json",
+        "pdm.lock",
+        "pipfile",
+        "pnpm-lock.yaml",
+        "poetry.lock",
+        "pom.xml",
+        "pyproject.toml",
+        "requirements.txt",
+        "uv.lock",
+        "yarn.lock"
+      ]
+    },
+    {
+      "category": "dependency",
+      "name_regex": "^requirements[-_.][a-z0-9_.-]+\\.txt$"
+    },
+    {
+      "category": "build_config",
+      "names": [
+        "makefile",
+        "gnumakefile",
+        "justfile",
+        "taskfile.yml",
+        "taskfile.yaml",
+        "cmakelists.txt",
+        ".pre-commit-config.yaml"
+      ]
+    },
+    {
+      "category": "build_config",
+      "name_regex": "^(vite|webpack|rollup|eslint|prettier|tsconfig|ruff|mypy|pyright|pytest|vitest|jest)\\.(config\\.)?"
+    },
+    {
+      "category": "adr",
+      "suffixes": [
+        ".adoc",
+        ".markdown",
+        ".md",
+        ".mdx",
+        ".pdf",
+        ".rst",
+        ".txt"
+      ],
+      "parents": [
+        "adr",
+        "adrs",
+        "decision-records",
+        "architecture-decisions"
+      ]
+    },
+    {
+      "category": "adr",
+      "suffixes": [
+        ".adoc",
+        ".markdown",
+        ".md",
+        ".mdx",
+        ".pdf",
+        ".rst",
+        ".txt"
+      ],
+      "name_regex": "^adr[-_]"
+    },
+    {
+      "category": "specification",
+      "suffixes": [
+        ".adoc",
+        ".markdown",
+        ".md",
+        ".mdx",
+        ".pdf",
+        ".rst",
+        ".txt"
+      ],
+      "parents": [
+        "specification",
+        "specifications",
+        "requirements",
+        "specs",
+        "spec"
+      ]
+    },
+    {
+      "category": "specification",
+      "suffixes": [
+        ".adoc",
+        ".markdown",
+        ".md",
+        ".mdx",
+        ".pdf",
+        ".rst",
+        ".txt"
+      ],
+      "name_regex": "^(specification|requirements|spec)[-_.]"
+    },
+    {
+      "category": "design",
+      "suffixes": [
+        ".adoc",
+        ".markdown",
+        ".md",
+        ".mdx",
+        ".pdf",
+        ".rst",
+        ".txt"
+      ],
+      "parents": [
+        "design",
+        "designs",
+        "architecture"
+      ]
+    },
+    {
+      "category": "design",
+      "suffixes": [
+        ".adoc",
+        ".markdown",
+        ".md",
+        ".mdx",
+        ".pdf",
+        ".rst",
+        ".txt"
+      ],
+      "name_regex": "^(design|architecture)[-_.]"
+    },
+    {
+      "category": "test",
+      "parents": [
+        "tests",
+        "test",
+        "__tests__",
+        "testdata",
+        "fixtures",
+        "spec"
+      ],
+      "scope": "inside_cwd"
+    },
+    {
+      "category": "test",
+      "name_regex": "(^test_|_test\\.|\\.test\\.|\\.spec\\.|^spec_)"
+    },
+    {
+      "category": "test",
+      "names": [
+        "conftest.py",
+        "pytest.ini"
+      ]
+    },
+    {
+      "category": "source",
+      "suffixes": [
+        ".bash",
+        ".c",
+        ".cc",
+        ".cjs",
+        ".clj",
+        ".cpp",
+        ".cs",
+        ".css",
+        ".dart",
+        ".ex",
+        ".exs",
+        ".go",
+        ".gql",
+        ".graphql",
+        ".h",
+        ".hpp",
+        ".html",
+        ".java",
+        ".js",
+        ".jsx",
+        ".kt",
+        ".kts",
+        ".less",
+        ".lua",
+        ".mjs",
+        ".php",
+        ".proto",
+        ".ps1",
+        ".py",
+        ".pyi",
+        ".r",
+        ".rb",
+        ".rs",
+        ".sass",
+        ".scala",
+        ".scss",
+        ".sh",
+        ".sql",
+        ".svelte",
+        ".swift",
+        ".ts",
+        ".tsx",
+        ".vue",
+        ".zsh"
+      ]
+    },
+    {
+      "category": "config",
+      "name_regex": "^\\.env"
+    },
+    {
+      "category": "config",
+      "suffixes": [
+        ".cfg",
+        ".conf",
+        ".ini",
+        ".json",
+        ".jsonc",
+        ".properties",
+        ".toml",
+        ".xml",
+        ".yaml",
+        ".yml"
+      ]
+    },
+    {
+      "category": "documentation",
+      "suffixes": [
+        ".adoc",
+        ".markdown",
+        ".md",
+        ".mdx",
+        ".pdf",
+        ".rst",
+        ".txt"
+      ]
+    },
+    {
+      "category": "documentation",
+      "names": [
+        "readme",
+        "license",
+        "changelog",
+        "contributing"
+      ]
+    },
+    {
+      "category": "data",
+      "suffixes": [
+        ".csv",
+        ".tsv",
+        ".parquet",
+        ".sqlite",
+        ".sqlite3",
+        ".db",
+        ".jsonl",
+        ".log",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".svg",
+        ".webp",
+        ".ico",
+        ".zip"
+      ]
+    }
+  ],
+  "intent_patterns": {
+    "specification": "(?:仕様書?|要件)(?:を|の)?\\s*(?:策定|定義|作成|整理|決め|明確)|\\b(?:define|draft|write|update)\\s+(?:the\\s+)?(?:spec(?:ification)?|requirements?)\\b",
+    "design": "(?:設計書?|アーキテクチャ)(?:を|の)?\\s*(?:作成|策定|検討|変更|見直|決め|して)|(?:設計して|設計したい|ADRを作成)|\\b(?:design|architect)\\s+(?:a|the|an|this|new)\\b",
+    "implementation": "(?:実装|修正|リファクタリング)(?:を)?\\s*(?:して|する|しよう|したい|お願い|進め|対応|版)|(?:コード|機能)(?:を|の)?\\s*(?:追加|変更|修正|実装)|\\b(?:implement|fix|refactor|add)\\s+(?:a|an|the|this|support|feature|function)\\b",
+    "review": "(?:レビュー(?:して|を|お願い|しよう)|(?:PR|プルリク|コード|実装|設計)(?:の|を)?\\s*(?:確認|評価|レビュー)|(?:実装|PR|コード)(?:どう思う|どうかな))|\\b(?:review|inspect)\\s+(?:the\\s+|this\\s+)?(?:pr|pull request|code|implementation|design)\\b",
+    "investigation": "(?:原因(?:を|の)?\\s*(?:調査|特定|確認|究明)|(?:エラー|障害|不具合)(?:の|を)?\\s*(?:調査|分析|特定)|調査(?:して|したい|を)|なぜ.*(?:失敗|エラー|動かない))|\\b(?:debug|investigate|diagnose|troubleshoot)\\b",
+    "verification": "(?:テストコード|テスト|試験|検証)(?:を|の)?\\s*(?:実施|実行|追加|作成|して|しよう|したい)|\\b(?:run|write|add|execute)\\s+(?:the\\s+|unit\\s+|integration\\s+)?tests?\\b",
+    "environment": "(?:環境|CI/CD|CI|インフラ|Docker|パイプライン)(?:を|の)?\\s*(?:構築|設定|整備|追加|作成|修正|変更)|\\b(?:configure|setup|set up|create)\\s+(?:the\\s+)?(?:ci|pipeline|docker|environment|infrastructure)\\b",
+    "documentation": "(?:ドキュメント|README|説明)(?:を|の)?\\s*(?:作成|修正|追加|更新|記載|書いて)|\\b(?:write|update|add)\\s+(?:the\\s+)?(?:docs|documentation|readme)\\b",
+    "agent_rules": "(?:スキル|エージェント定義|AGENTS\\.md|SKILL\\.md)(?:を|の)?\\s*(?:作成|修正|追加|更新|変更)|\\b(?:create|update|edit)\\s+(?:the\\s+)?(?:skill|agents\\.md|agent definition)\\b"
+  }
+}

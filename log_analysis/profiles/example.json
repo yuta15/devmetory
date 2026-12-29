@@ -1,0 +1,12 @@
+{
+  "file_rules": [
+    {
+      "category": "design",
+      "path_glob": "documentation/blueprints/*.md",
+      "scope": "inside_cwd"
+    }
+  ],
+  "intent_patterns": {
+    "design": "設計を再整理|blueprint the system"
+  }
+}
