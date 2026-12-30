@@ -8,6 +8,7 @@ is a syntactic candidate, not proof that the branch executed.
 import re
 import shlex
 
+
 def split_commands(command):
     groups=[]; segment=''; quote=None; i=0
     while i<len(command):

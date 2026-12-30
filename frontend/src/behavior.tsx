@@ -1,17 +1,102 @@
 import React,{useMemo} from 'react';
 import {pearson,spearman} from './statistics';
+import {Button} from '@mui/material';
 import {SimpleBarChart} from './charts';
-export type Action={session_id:string,timestamp:string,kind:string,target:string|null,amount:number|null;line_no:number};
-const kinds:Record<string,string>={read:'読込',search:'検索',edit:'変更',test:'検証',git:'Git',user_request:'ユーザー確認',sleep:'休止',external_docs:'外部資料参照',external_tool:'外部ツール',tool_discovery:'ツール探索',inspection:'状態・データ確認',filesystem:'ファイル操作',tool_control:'ツール制御',execution:'汎用コマンド実行',dependency:'依存関係管理',build:'ビルド',infrastructure:'インフラ操作',database:'DB操作',shell_control:'シェル制御・出力',other:'未分類'};
-export function features(a:Action[],covered:boolean){const reads=a.filter(e=>e.kind==='read_file'),unique=new Set(reads.map(e=>e.target)).size;const count=(k:string)=>a.filter(e=>e.kind===k).length;return {reads:covered?count('read'):null,searches:covered?count('search'):null,edits:covered?count('edit'):null,tests:covered?count('test'):null,uniqueFiles:covered?unique:null,reread:reads.length?(reads.length-unique)/reads.length*100:null,promptChars:count('prompt_chars')?a.filter(e=>e.kind==='prompt_chars').reduce((s,e)=>s+(e.amount??0),0):null,outputChars:covered?a.filter(e=>e.kind==='output_chars').reduce((s,e)=>s+(e.amount??0),0):null};}
-export function Behavior({actions,agents,covered,totals,diagnosticsOnly=false}:{actions:Action[],agents:any[],covered:number,totals:Record<string,number>,diagnosticsOnly?:boolean}){const data=useMemo(()=>{const files=new Map<string,{count:number,ids:Set<string>}>();const sets=new Map<string,Set<string>>();for(const e of actions){if(e.kind!=='read_file'||!e.target)continue;const f=files.get(e.target)??{count:0,ids:new Set<string>()};f.count++;f.ids.add(e.session_id);files.set(e.target,f);const s=sets.get(e.session_id)??new Set<string>();s.add(e.target);sets.set(e.session_id,s)}return {files:[...files].sort((a,b)=>b[1].count-a[1].count),pairs:agents.flatMap(a=>{const p=sets.get(a.parent_id),c=sets.get(a.session_id);if(!p||!c)return [];const common=[...c].filter(x=>p.has(x)).length;return [{id:a.session_id,parent:a.parent_id,common,ratio:common/c.size*100,jaccard:common/new Set([...p,...c]).size*100}]})}},[actions,agents]);const f=features(actions,covered>0);return diagnosticsOnly?<Diagnostics actions={actions}/>:<><section className="panel"><h3>行動分析</h3><p className="muted">解析済み {covered.toLocaleString()} セッション。構造化完了イベントを優先（重複除外）。旧ログは静的ツール参照。コマンド内の操作は構文から推定し、実行された分岐や処理の成功までは判定できません。</p><p>外側ツール呼出の識別率 {actions.filter(e=>e.kind==='tool_call').length?(100*actions.filter(e=>e.kind==='classified_tool').length/actions.filter(e=>e.kind==='tool_call').length).toFixed(1)+'%':'—'}（静的解析で少なくとも一操作を識別できた呼出。正答率ではありません）</p><p>読込対象 {f.uniqueFiles??'—'} 種類</p><SimpleBarChart data={Object.entries(kinds).map(([k,label])=>({key:label,group:'操作数',value:actions.filter(e=>e.kind===k).length}))} options={{horizontal:true,height:Math.max(520,Object.keys(kinds).length*27)+'px',axes:{left:{title:'件数'},bottom:{}}}}/><details><summary>操作種別の正確な件数</summary><table><thead><tr><th>操作種別</th><th>件数</th></tr></thead><tbody>{Object.entries(kinds).map(([k,label])=><tr key={k}><td>{label}</td><td>{actions.filter(e=>e.kind===k).length.toLocaleString()}</td></tr>)}</tbody></table></details><p>内部ツール参照数：{actions.filter(e=>e.kind==='inner_tool').length.toLocaleString()}</p><p>検索・読込が多い場合は情報収集の負荷を確認します。未分類の割合も考慮してください。</p></section><AgentOperations actions={actions}/><section className="panel"><h3>構造化イベントの実行結果</h3><p>重複を除いた完了イベント。完了状態は実装品質とは異なります。旧ログは対象外。記録時間の合計には並列処理の重複が含まれます。</p><table><thead><tr><th>イベント</th><th>観測数</th><th>completed</th><th>failed</th><th>記録時間合計 (秒)</th></tr></thead><tbody>{[...new Set(actions.filter(e=>e.kind==='observed_event').map(e=>e.target))].map(k=><tr key={k}><td>{k}</td>{['observed_event','observed_completed','observed_failed'].map(x=><td key={x}>{x!=='observed_event'&&!actions.some(e=>e.target===k&&['observed_completed','observed_failed'].includes(e.kind))?'—':actions.filter(e=>e.kind===x&&e.target===k).length.toLocaleString()}</td>)}<td>{actions.some(e=>e.kind==='duration_ms'&&e.target===k)?(actions.filter(e=>e.kind==='duration_ms'&&e.target===k).reduce((s,e)=>s+(e.amount??0),0)/1000).toFixed(1):'—'}</td></tr>)}</tbody></table></section><Details actions={actions} totals={totals}/><section className="panel"><h3>読込対象の上位30件</h3><p>同じファイルへの参照集中を確認できます。重複が無駄とは限りません。</p><table><thead><tr><th>パス</th><th>回数</th><th>セッション数</th></tr></thead><tbody>{data.files.slice(0,30).map(([p,v])=><tr key={p}><td style={{overflowWrap:'anywhere'}}>{p}</td><td>{v.count.toLocaleString()}</td><td>{v.ids.size}</td></tr>)}</tbody></table></section><section className="panel"><h3>親子間の読込重複</h3><p>両方の読込対象が識別できた親子のみ。子の読込対象に占める共通割合とJaccard類似度。</p><table><thead><tr><th>親</th><th>子</th><th>共通数</th><th>子の共通割合</th><th>Jaccard</th></tr></thead><tbody>{data.pairs.map(p=><tr key={p.id}><td>{p.parent.slice(0,12)}</td><td>{p.id.slice(0,12)}</td><td>{p.common}</td><td>{p.ratio.toFixed(1)}%</td><td>{p.jaccard.toFixed(1)}%</td></tr>)}</tbody></table>{!data.pairs.length&&<p>比較可能な親子記録なし</p>}</section></>}
+import {behaviorNames,type Action} from './behavior-analysis';
+import type {Agent} from './activity';
+
+type BehaviorProps={
+ actions:Action[];
+ agents:Agent[];
+ covered:number;
+ totals:Record<string,number>;
+ diagnosticsOnly?:boolean;
+ onSelectKind?:(kind:string)=>void;
+};
+export function Behavior({actions,agents,covered,totals,diagnosticsOnly=false,onSelectKind}:BehaviorProps){
+ const data=useMemo(()=>{
+  const counts=new Map<string,number>();
+  const files=new Map<string,{count:number;ids:Set<string>}>();
+  const pathsBySession=new Map<string,Set<string>>();
+  if(!diagnosticsOnly)for(const row of actions){
+   counts.set(row.kind,(counts.get(row.kind)??0)+1);
+   if(row.kind!=='read_file'||!row.target)continue;
+   const file=files.get(row.target)??{count:0,ids:new Set<string>()};
+   file.count++;
+   file.ids.add(row.session_id);
+   files.set(row.target,file);
+   const paths=pathsBySession.get(row.session_id)??new Set<string>();
+   paths.add(row.target);
+   pathsBySession.set(row.session_id,paths);
+  }
+  const pairs=agents.flatMap(agent=>{
+   if(!agent.parent_id)return [];
+   const parent=pathsBySession.get(agent.parent_id),child=pathsBySession.get(agent.session_id);
+   if(!parent||!child)return [];
+   const common=[...child].filter(path=>parent.has(path)).length;
+   return [{id:agent.session_id,parent:agent.parent_id,common,ratio:common/child.size*100,jaccard:common/new Set([...parent,...child]).size*100}];
+  });
+  return {counts,files:[...files].sort((a,b)=>b[1].count-a[1].count),pairs};
+ },[actions,agents,diagnosticsOnly]);
+ if(diagnosticsOnly)return <Diagnostics actions={actions}/>;
+ if(!actions.length)return <section className="panel"><p>選択条件に該当する行動記録がありません。</p></section>;
+ const operations=Object.entries(behaviorNames).map(([kind,label])=>({kind,label,count:data.counts.get(kind)??0}));
+ const reported=data.counts.get('tool_call')??0;
+ const identified=data.counts.get('classified_tool')??0;
+ const selectLabel=(label:string)=>{
+  const operation=operations.find(operation=>operation.label===label);
+  if(operation?.count)onSelectKind?.(operation.kind);
+ };
+ return <>
+  <section className="panel">
+   <h3>行動分析</h3>
+   <p className="muted">解析済み {covered.toLocaleString()} セッション。構造化完了イベントを優先（重複除外）。旧ログは静的ツール参照。コマンド内の操作は構文から推定します。</p>
+   <p>外側ツール呼出の識別率 {reported?(100*identified/reported).toFixed(1)+'%':'—'}（静的解析で少なくとも一操作を識別できた呼出の割合）</p>
+   <p>読込対象 {covered?data.files.length:'—'} 種類</p>
+   {onSelectKind&&<p className="muted">棒または件数から、その操作を記録したセッションを調べられます。</p>}
+   <SimpleBarChart data={operations.map(({label,count})=>({key:label,group:'操作数',value:count}))}
+    options={{horizontal:true,height:Math.max(520,operations.length*27),unit:'件数'}} onPoint={onSelectKind&&selectLabel}/>
+   <details><summary>操作種別の件数からセッションを調べる</summary>
+    <table><thead><tr><th>操作種別</th><th>件数</th></tr></thead><tbody>{operations.map(({kind,label,count})=><tr key={kind}>
+     <td>{label}</td><td>{onSelectKind&&count>0?<Button size="small" aria-label={`${label}を記録したセッションを開く`} onClick={()=>onSelectKind(kind)}>{count.toLocaleString()}</Button>:count.toLocaleString()}</td>
+    </tr>)}</tbody></table>
+   </details>
+   <p>内部ツール参照数：{(data.counts.get('inner_tool')??0).toLocaleString()}</p>
+   <p>検索・読込が多い場合は情報収集の負荷を確認します。未分類の割合も考慮してください。</p>
+  </section>
+  <AgentOperations actions={actions}/>
+  <section className="panel"><h3>構造化イベントの実行結果</h3><p>重複を除いた完了イベント。完了状態は実装品質とは異なります。旧ログは対象外。記録時間の合計には並列処理の重複が含まれます。</p>
+   <table><thead><tr><th>イベント</th><th>観測数</th><th>completed</th><th>failed</th><th>記録時間合計 (秒)</th></tr></thead><tbody>
+    {[...new Set(actions.filter(row=>row.kind==='observed_event').map(row=>row.target))].map(target=>{
+     const events=actions.filter(row=>row.target===target);
+     const outcome=events.some(row=>row.kind==='observed_completed'||row.kind==='observed_failed');
+     const duration=events.filter(row=>row.kind==='duration_ms');
+     return <tr key={target}><td>{target}</td>{['observed_event','observed_completed','observed_failed'].map(kind=><td key={kind}>
+      {kind==='observed_event'||outcome?events.filter(row=>row.kind===kind).length.toLocaleString():'—'}
+     </td>)}<td>{duration.length?(duration.reduce((total,row)=>total+(row.amount??0),0)/1000).toFixed(1):'—'}</td></tr>;
+    })}
+   </tbody></table>
+  </section>
+  <Details actions={actions} totals={totals}/>
+  <section className="panel"><h3>読込対象の上位30件</h3><p>同じファイルへの参照集中を確認できます。重複が無駄とは限りません。</p>
+   <table><thead><tr><th>パス</th><th>回数</th><th>セッション数</th></tr></thead><tbody>{data.files.slice(0,30).map(([path,file])=><tr key={path}>
+    <td style={{overflowWrap:'anywhere'}}>{path}</td><td>{file.count.toLocaleString()}</td><td>{file.ids.size}</td>
+   </tr>)}</tbody></table>
+  </section>
+  <section className="panel"><h3>親子間の読込重複</h3><p>両方の読込対象が識別できた親子のみ。子の読込対象に占める共通割合とJaccard類似度。</p>
+   <table><thead><tr><th>親</th><th>子</th><th>共通数</th><th>子の共通割合</th><th>Jaccard</th></tr></thead><tbody>{data.pairs.map(pair=><tr key={pair.id}>
+    <td>{pair.parent.slice(0,12)}</td><td>{pair.id.slice(0,12)}</td><td>{pair.common}</td><td>{pair.ratio.toFixed(1)}%</td><td>{pair.jaccard.toFixed(1)}%</td>
+   </tr>)}</tbody></table>{!data.pairs.length&&<p>比較可能な親子記録なし</p>}
+  </section>
+ </>;
+}
 
 function Details({actions,totals}:{actions:Action[],totals:Record<string,number>}){
  const d=useMemo(()=>{const by=new Map<string,Action[]>();for(const a of actions){if(!by.has(a.session_id))by.set(a.session_id,[]);by.get(a.session_id)!.push(a)}
  const sessions=[...by].map(([id,rows])=>{const r=rows.filter(a=>a.kind==='read_file'&&a.target),unique=new Set(r.map(a=>a.target));const first=rows.filter(a=>a.kind==='edit').sort((a,b)=>a.line_no-b.line_no)[0];const before=first?rows.filter(a=>a.line_no<first.line_no):[];return {id,reads:rows.filter(a=>a.kind==='read').length,searches:rows.filter(a=>a.kind==='search').length,total:totals[id],paths:r.length,unique:unique.size,first:first?.line_no,beforeRead:before.filter(a=>a.kind==='read').length,beforeSearch:before.filter(a=>a.kind==='search').length}});
  const rank=(kind:string)=>{const m=new Map<string,number>();for(const a of actions)if(a.kind===kind&&a.target)m.set(a.target,(m.get(a.target)??0)+1);return [...m].sort((a,b)=>b[1]-a[1])};return {sessions,git:rank('git_detail'),unknown:rank('unknown_detail'),global:new Set(actions.filter(a=>a.kind==='read_file').map(a=>a.target)).size}},[actions,totals]);
  const paths=d.sessions.reduce((s,a)=>s+a.paths,0),unique=d.sessions.reduce((s,a)=>s+a.unique,0);const pct=(n:number,b:number)=>b?(100*n/b).toFixed(1)+'%':'—';const valid=d.sessions.filter(a=>Number.isFinite(a.total));const fmt=(n:number|null)=>n==null?'—':n.toFixed(3);
- return <><section className="panel"><h3>Git操作の内訳</h3><SimpleBarChart data={d.git.map(([key,value])=>({key,value,group:'Git操作'}))} options={{horizontal:true,height:Math.max(240,d.git.length*30)+'px',axes:{left:{title:'件数'},bottom:{}}}}/></section><section className="panel"><h3>読込重複の分解</h3><p>セッション内再出現率：{pct(paths-unique,paths)}（{paths-unique} / {paths}）</p><p>セッション間のパス再出現率：{pct(unique-d.global,unique)}（{unique-d.global} / {unique}）</p><p className="muted">各セッション内のユニークパスを分母にしたセッション間指標。親子間も含むため、下部の親子比較とは独立ではありません。</p></section><section className="panel"><h3>初回変更前の行動</h3><p className="muted">選択期間内の初回変更記録より前のログ行のみ。同一ログ行の並列・複合操作は順序不明として除外。</p><table><thead><tr><th>セッション</th><th>読込</th><th>検索</th></tr></thead><tbody>{d.sessions.filter(a=>a.first!=null).map(a=><tr key={a.id}><td>{a.id.slice(0,12)}</td><td>{a.beforeRead}</td><td>{a.beforeSearch}</td></tr>)}</tbody></table></section><section className="panel"><h3>行動と総トークンの相関</h3><p>セッション単位・選択期間内。相関は因果を示しません。</p><table><thead><tr><th>指標</th><th>n</th><th>Pearson</th><th>Spearman</th></tr></thead><tbody>{(['reads','searches'] as const).map(k=><tr key={k}><td>{k==='reads'?'読込':'検索'}</td><td>{valid.length}</td><td>{fmt(pearson(valid.map(a=>a[k]),valid.map(a=>a.total)))}</td><td>{fmt(spearman(valid.map(a=>a[k]),valid.map(a=>a.total)))}</td></tr>)}</tbody></table></section></>;
+ return <><section className="panel"><h3>Git操作の内訳</h3><SimpleBarChart data={d.git.map(([key,value])=>({key,value,group:'Git操作'}))} options={{horizontal:true,height:Math.max(240,d.git.length*30)+'px',axes:{left:{title:'件数'},bottom:{}}}}/></section><section className="panel"><h3>読込重複の分解</h3><p>セッション内再出現率：{pct(paths-unique,paths)}（{paths-unique} / {paths}）</p><p>セッション間のパス再出現率：{pct(unique-d.global,unique)}（{unique-d.global} / {unique}）</p><p className="muted">各セッション内のユニークパスを分母にしたセッション間指標。親子間も含むため、下部の親子比較とは独立ではありません。</p></section><section className="panel"><h3>初回変更前の行動</h3><p className="muted">選択期間内の初回変更記録より前のログ行のみ。同一ログ行の並列・複合操作は順序不明として除外。</p><table><thead><tr><th>セッション</th><th>読込</th><th>検索</th></tr></thead><tbody>{d.sessions.filter(a=>a.first!=null).map(a=><tr key={a.id}><td>{a.id.slice(0,12)}</td><td>{a.beforeRead}</td><td>{a.beforeSearch}</td></tr>)}</tbody></table></section><section className="panel"><h3>行動と総トークンの相関</h3><p>セッション単位、選択期間の使用量記録分。相関は因果を示しません。</p><table><thead><tr><th>指標</th><th>n</th><th>Pearson</th><th>Spearman</th></tr></thead><tbody>{(['reads','searches'] as const).map(k=><tr key={k}><td>{k==='reads'?'読込':'検索'}</td><td>{valid.length}</td><td>{fmt(pearson(valid.map(a=>a[k]),valid.map(a=>a.total)))}</td><td>{fmt(spearman(valid.map(a=>a[k]),valid.map(a=>a.total)))}</td></tr>)}</tbody></table></section></>;
 }
 
 function Diagnostics({actions}:{actions:Action[]}){const counts=new Map<string,number>();for(const a of actions)if(a.kind==='unknown_detail'&&a.target)counts.set(a.target,(counts.get(a.target)??0)+1);return <><ClassificationCoverage actions={actions}/><AgentOperations actions={actions}/><section className="panel"><h3>未分類ツールの内訳</h3><table><thead><tr><th>ツール名</th><th>件数</th></tr></thead><tbody>{[...new Set(actions.filter(e=>e.kind==='unclassified_tool').map(e=>e.target))].map(n=><tr key={n}><td>{n}</td><td>{actions.filter(e=>e.kind==='unclassified_tool'&&e.target===n).length}</td></tr>)}</tbody></table></section><section className="panel"><h3>未分類の診断</h3><table><thead><tr><th>コマンド・理由</th><th>件数</th></tr></thead><tbody>{[...counts].sort((a,b)=>b[1]-a[1]).map(([k,v])=><tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table></section></>}

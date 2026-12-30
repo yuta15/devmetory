@@ -14,11 +14,10 @@ function Stat({label,value,sub}:{label:string;value:string;sub:string}){return <
 function MetricPairs({items,onSelect,metric}:{items:CaseComparison[];onSelect:(id:string)=>void;metric:MetricKey}){
  return <div className="work-table-scroll"><table className="work-table comparison-cases"><thead><tr>{['作業・日付',labels[metric]+'（実測）','近い作業の中央値','差','中央値比','比較件数','詳細'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{items.map(c=><tr key={c.row.id}><td><strong>{workName(c.row.work)}</strong><small className="work-evidence">{c.row.date||'日付不明'} · {c.row.model}</small></td><td>{fmt(c.observed)}</td><td>{fmt(c.baseline)}</td><td>{c.difference>=0?'+':''}{fmt(c.difference)}</td><td className="emphasis">{ratio(c.ratio)}</td><td>{c.peers.length}</td><td><Button variant="text" size="small" onClick={()=>onSelect(c.row.id)} aria-label={`${c.row.date||''} ${workName(c.row.work)} の記録を開く`}>詳細</Button></td></tr>)}</tbody></table></div>
 }
-export function SimilarityView({rows,actions,prompts,ready,onSelect}:{rows:SessionRecord[];actions:PhaseRow[];prompts:PromptFeature[];ready:boolean;onSelect:(id:string)=>void}){
- const [options,setOptions]=useState<CohortOptions>(cohortDefaults);
+export function SimilarityView({rows,actions,prompts,ready,onSelect,options,onOptions,scoped=false}:{rows:SessionRecord[];actions:PhaseRow[];prompts:PromptFeature[];ready:boolean;onSelect:(id:string)=>void;options:CohortOptions;onOptions:(value:CohortOptions)=>void;scoped?:boolean}){
  const [advanced,setAdvanced]=useState(false);
  const index=useMemo(()=>buildIndex(rows,actions,prompts),[rows,actions,prompts]);
- const update=<K extends keyof CohortOptions>(k:K,v:CohortOptions[K])=>setOptions(o=>({...o,[k]:v}));
+ const update=<K extends keyof CohortOptions>(k:K,v:CohortOptions[K])=>onOptions({...options,[k]:v});
  const result=useMemo(()=>compareWork(index,options),[index,options]);
  const choices=useMemo(()=>[...new Set(index.rows.map(r=>r.work))].sort((a,b)=>workName(a).localeCompare(workName(b),'ja')),[index]);
  const categoryStillAvailable=!options.category||choices.includes(options.category);
@@ -29,11 +28,11 @@ export function SimilarityView({rows,actions,prompts,ready,onSelect}:{rows:Sessi
   <h3>比較する作業</h3>
   <p className="muted intro">同じ種類・近い規模の作業と比べ、消費や操作が大きい記録を自動で見つけます。</p>
   <div className="analysis-grid primary-controls">
-   <TextField select fullWidth size="small" label="作業内容" value={options.category} onChange={e=>update('category',e.target.value)}>
+   {!scoped&&<TextField select fullWidth size="small" label="作業内容" value={options.category} onChange={e=>update('category',e.target.value)}>
     <MenuItem value="">すべての作業</MenuItem>
     {!categoryStillAvailable&&<MenuItem value={options.category}>{workName(options.category)}（期間内なし）</MenuItem>}
     {choices.map(v=><MenuItem key={v} value={v}>{workName(v)}</MenuItem>)}
-   </TextField>
+   </TextField>}
    <TextField select fullWidth size="small" label="確認する指標" value={options.metric} onChange={e=>update('metric',e.target.value as MetricKey)}>
     {Object.entries(labels).map(([k,v])=><MenuItem value={k} key={k}>{v}</MenuItem>)}
    </TextField>
@@ -55,7 +54,7 @@ export function SimilarityView({rows,actions,prompts,ready,onSelect}:{rows:Sessi
     <FormControlLabel control={<Checkbox size="small" checked={options.matchModel} onChange={e=>update('matchModel',e.target.checked)}/>} label="モデル・推論レベルを揃える"/>
     <FormControlLabel control={<Checkbox size="small" checked={options.matchRole} onChange={e=>update('matchRole',e.target.checked)}/>} label="エージェントの役割を揃える"/>
     <FormControlLabel control={<Checkbox size="small" checked={options.tolerance<0} onChange={e=>update('tolerance',e.target.checked?-1:.5)}/>} label="規模に制限を設けない"/>
-    <Button size="small" onClick={()=>setOptions(o=>({...cohortDefaults,category:o.category,metric:o.metric}))}>標準に戻す</Button>
+    <Button size="small" onClick={()=>onOptions({...cohortDefaults,category:options.category,metric:options.metric})}>標準に戻す</Button>
    </div>
    <p className="muted">近さは指示文の単語・操作の順序から算出する指標で、正解確率ではありません。両方を選んだ場合は指示65%、行動35%。</p>
   </details>

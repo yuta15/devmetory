@@ -2,12 +2,9 @@
 import json, re, shlex, posixpath, subprocess, atexit
 from pathlib import Path
 from datetime import datetime, timezone
-SCHEMA='''CREATE TABLE IF NOT EXISTS behavior_meta(session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,version INTEGER);
-CREATE TABLE IF NOT EXISTS behavior(session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,line_no INTEGER,timestamp TEXT,kind TEXT,target TEXT,amount INTEGER);
-CREATE INDEX IF NOT EXISTS behavior_session ON behavior(session_id,timestamp);'''
-VERSION=10
 from . import structured
-from . import work as work_analysis
+from ... import classification as work_analysis
+from ...classification import classify_shell as classify
 _parser=None
 def js_calls(code):
     global _parser
@@ -38,7 +35,7 @@ def normalize_inner_args(tool, value):
     return {}
 
 def extract(path,cwd):
-    rows=[]; calls={}; user_map=structured.user_rows(path)
+    rows=[]; calls={}; commands={}; user_map=structured.user_rows(path)
     def add(n,t,k,target=None,amount=None): rows.append((n,t,k,target,amount))
     def normalize(p,work): return posixpath.normpath(posixpath.join(work,p))
     with path.open(encoding="utf-8") as stream:
@@ -50,6 +47,18 @@ def extract(path,cwd):
             p=e.get('payload') or {}; k=p.get('type'); t=e.get('timestamp')
             if not t: continue
             t=datetime.fromisoformat(t.replace('Z','+00:00')).astimezone(timezone.utc).isoformat()
+            if (e.get('type')=='event_msg' and k in ('task_started','turn_started','task_complete',
+                    'turn_complete','turn_aborted','context_compacted')) or e.get('type')=='compacted' or n in user_map:
+                add(n,t,'process_boundary')
+            if n in user_map:
+                cue=work_analysis.process_cue(user_map[n][1],instruction=True)
+                if cue: add(n,t,'process_cue',cue)
+            elif e.get('type')=='response_item' and k=='message' and p.get('role')=='assistant' and p.get('phase')=='commentary':
+                content=p.get('content')
+                if isinstance(content,list):
+                    first=next((part['text'] for part in content if isinstance(part,dict) and isinstance(part.get('text'),str)),None)
+                    cue=work_analysis.process_cue(first)
+                    if cue: add(n,t,'process_cue',cue)
             if e.get('type')=='event_msg' and k=='user_message':
                 text=p.get('message');
                 if isinstance(text,str):
@@ -59,7 +68,11 @@ def extract(path,cwd):
                 output=p.get('output'); cid=p.get('call_id')
                 if isinstance(output,str):
                     add(n,t,'output_chars',amount=len(output)); m=re.search(r'(?m)^(?:Process exited with code|Exit code):?\s*(-?\d+)\b',output)
-                    if m and cid in calls: add(n,t,'exit_failure' if int(m[1]) else 'exit_success',calls[cid])
+                    if m and cid in calls:
+                        call_line,operation=calls[cid]
+                        code=int(m[1])
+                        add(n,t,'exit_failure' if code else 'exit_success',operation)
+                        add(call_line,t,'process_result','failed' if code else 'exit_zero',n)
                 continue
             if k not in ('function_call','custom_tool_call'): continue
             name=p.get('name') or ''; args=p.get('arguments',p.get('input','')); obj={}
@@ -112,6 +125,9 @@ def extract(path,cwd):
                 cmd=next((obj[x] for x in ('cmd','command','script','code') if x in obj),None)
                 if cmd is None and isinstance(args,str) and not obj: cmd=args
                 actions=shell(cmd,work)
+                previous=work_analysis.previous_command(commands,cmd,work,n)
+                if previous is not None: add(n,t,'process_command_repeat',amount=previous)
+                if any(kind=='git' for kind,_ in actions): add(n,t,'process_workdir',posixpath.normpath(work))
             elif name in agent:
                 add(n,t,'agent_request',structured.agent_operation(name)); actions=[(agent[name],[])]
             elif name=='request_user_input_async': actions=[('user_request',[])]
@@ -123,7 +139,8 @@ def extract(path,cwd):
             if any(k=='other' for k,_ in actions) and not any(r[0]==n and r[2]=='unknown_detail' for r in rows[-max(1,len(actions)*5+10):]): add(n,t,'unknown_detail',name+' | 操作未特定')
             if all(k=='other' for k,_ in actions): add(n,t,'unclassified_tool',name)
             else: add(n,t,'classified_tool',name)
-            calls[p.get('call_id')]=actions[0][0]
+            if p.get('call_id'):
+                calls[p['call_id']]=(n,actions[0][0])
             for kind,targets in actions:
                 add(n,t,kind)
                 if kind.startswith('agent_'): add(n,t,'agent')
@@ -133,7 +150,7 @@ def extract(path,cwd):
     # Keep outer-call inventory separate from observed operations. For modern logs,
     # do not mix static inner references with completed operation counts.
     if types:
-        keep={'tool_call','classified_tool','unclassified_tool','inner_tool','output_chars','user_request','sleep','tool_discovery','tool_control','agent_request','agent_inner_reference'}
+        keep={'tool_call','classified_tool','unclassified_tool','inner_tool','output_chars','user_request','sleep','tool_discovery','tool_control','agent_request','agent_inner_reference','process_cue','process_boundary'}
         rows=[r for r in rows if r[2] in keep]
     rows=[r for r in rows if not r[2].startswith('prompt_')]
     for n,e in structured.records(path):
@@ -147,73 +164,3 @@ def extract(path,cwd):
     return combined+work_analysis.phase_rows(combined)
 
 
-def classify(cmd,work,details=None):
-    if details is None: details=[]
-    if isinstance(cmd,list) and all(isinstance(x,str) for x in cmd):
-        if len(cmd)>=3 and posixpath.basename(cmd[0]) in ('bash','sh','zsh') and cmd[1] in ('-c','-lc'): cmd=cmd[2]
-        else: cmd=shlex.join(cmd)
-    if not isinstance(cmd,str) or not cmd.strip():
-        details.append(('unknown_detail','shell | 引数なし・動的引数')); return []
-    from .shell_scan import split_commands
-    try: groups=split_commands(cmd)
-    except ValueError:
-        details.append(('unknown_detail','shell | 複雑な構文')); return []
-    out=[]
-    original_work=work
-    for group in groups:
-        parts=list(group)
-        while parts and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=',parts[0]): parts.pop(0)
-        if not parts:
-            out.append(('shell_control',[])); continue
-        exe=posixpath.basename(parts[0]); rest=parts[1:]; kind='other'; targets=[]
-        if exe in ('bash','sh','zsh') and len(rest)>=2 and rest[0] in ('-c','-lc'):
-            out.extend(classify(rest[1],work,details)); continue
-        if exe=='cd':
-            # Relative paths after cd cannot be resolved safely here.
-            work=posixpath.normpath(posixpath.join(work,rest[0])) if work and len(rest)==1 and not re.search(r'[$*?~]',rest[0]) else None; continue
-        if exe=='command' and rest and rest[0] in ('-v','-V'):
-            out.append(('inspection',[])); continue
-        if exe in ('command','env'):
-            if exe=='command' and rest and rest[0]=='--': rest=rest[1:]
-            if exe=='env':
-                if rest and rest[0] in ('-i','--ignore-environment'): rest=rest[1:]
-                while rest and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=',rest[0]): rest=rest[1:]
-            if rest and not rest[0].startswith('-'):
-                nested=classify(shlex.join(rest),work,details)
-                out.extend((k,[posixpath.normpath(posixpath.join(work,x)) for x in paths] if work and work!=original_work else paths) for k,paths in nested); continue
-            if not rest: out.append(('inspection',[])); continue
-        if exe in ('cat','head','tail','less','nl','sed'):
-            kind='read'
-            if exe=='cat': targets=[x for x in rest if not x.startswith('-')]
-            elif exe=='sed' and len(rest)>=2 and rest[0]=='-n' and re.fullmatch(r'(?:[0-9]+|\$)(?:,(?:[0-9]+|\$))?p',rest[1]): targets=rest[2:]
-            elif exe=='sed' and rest and (rest[0]=='-i' or rest[0].startswith('-i.')): kind='edit'; targets=[]
-            elif exe=='sed': kind='execution'
-            elif len(rest)==1: targets=rest
-            elif len(rest)==3 and rest[0] in ('-n','-c') and rest[1].isdigit(): targets=[rest[2]]
-            targets=[x for x in targets if x and not x.startswith('-') and not re.search(r'[$*?\[~\n]',x) and (work is not None or x.startswith('/'))]
-        elif exe in ('rg','grep','find','ls','fd'): kind='search'
-        elif work_analysis.verification_family(parts): kind='test'
-        elif exe=='gh' and rest:
-            kind='external_tool'
-        elif exe in ('sort','wc','cut','uniq','awk','test','which','ps','du','date'): kind='inspection'
-        elif exe in ('mv','cp','mkdir','rmdir'): kind='filesystem'
-        elif exe=='git':
-            kind='git'
-            sub=next((x for x in rest if x in ('status','diff','show','log','commit','push','pull','fetch','branch','checkout','switch','add','restore','reset','merge','rebase','rev-parse','ls-files','remote','stash','tag','clone','worktree','blame')), 'その他')
-            details.append(('git_detail',sub))
-        elif exe in ('uv','npm','pnpm','yarn','pip','pip3') and any(x in ('install','add','remove','sync','lock','update','uninstall') for x in rest[:2]): kind='dependency'
-        elif exe in ('npm','pnpm','yarn','make','uv','go','cargo') and any(x in ('build','compile') for x in rest[:3]): kind='build'
-        elif exe in ('ruff','eslint','prettier','tsc','uv','npm','pnpm','yarn','make','go','cargo') or re.fullmatch(r'python(?:[0-9]+(?:\.[0-9]+)*)?',exe) or exe in ('node','ruby','codex','xargs','bash','sh','zsh','chrome-headless-shell'): kind='execution'
-        elif exe in ('docker','docker-compose','kubectl','terraform'): kind='infrastructure'
-        elif exe in ('curl','wget'): kind='external_tool'
-        elif exe=='sqlite3': kind='database'
-        elif exe=='jq': kind='inspection'
-        elif exe in ('export','unset','exit','set','source','.'): kind='shell_control'
-        elif exe in ('rm','trash','touch','chmod','chown','ln'): kind='filesystem'
-        elif exe=='pwd': kind='inspection'
-        elif exe in ('echo','printf','true','false'): kind='shell_control'
-        if kind=='other': details.append(('unknown_detail',(exe if re.fullmatch(r'[A-Za-z0-9_.+-]{1,80}',exe) else 'shell') + ' | 未対応コマンド・引数'))
-        if work and work!=original_work:
-            targets=[posixpath.normpath(posixpath.join(work,x)) for x in targets]
-        out.append((kind,targets))
-    return out

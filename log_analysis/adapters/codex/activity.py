@@ -2,8 +2,6 @@
 import json
 from . import structured
 from datetime import datetime, timezone
-SCHEMA='''CREATE TABLE IF NOT EXISTS agent_meta(session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,parent_id TEXT,role TEXT,source TEXT);
-CREATE TABLE IF NOT EXISTS activity(session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,line_no INTEGER,timestamp TEXT,kind TEXT,name TEXT,call_id TEXT,model TEXT,effort TEXT,PRIMARY KEY(session_id,line_no));'''
 def extract(path):
     users=structured.user_rows(path)
     model=effort=None; parent=role=source=None; rows=[]

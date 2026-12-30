@@ -3,7 +3,8 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from ..behavior import classify,extract
+from ..adapters.codex.behavior import extract
+from ..classification import classify_shell as classify
 from ..collector import collect
 from ..validate import validate
 

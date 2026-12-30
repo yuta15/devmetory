@@ -1,6 +1,6 @@
 import React,{useMemo} from 'react';
 import {Paper} from '@mui/material';
-import type {Action} from './behavior';
+import type {Action} from './behavior-analysis';
 import type {Agent} from './activity';
 import {summarizeWork,WORK_NAMES,FILE_NAMES,INTENT_NAMES,PHASE_NAMES,VERIFY_NAMES,type WorkFile} from './work-analysis';
 
@@ -27,11 +27,12 @@ export function WorkView({actions,files,agents,tokens,covered,ready}:{actions:Ac
    <Stat label="同一検証コマンドの再実行" value={ratio(verifyRepeat,verifyTotal)} desc={n(verifyRepeat)+' / '+n(verifyTotal)+' 構造化コマンド記録'}/>
    <Stat label="失敗→変更→再検証" value={n(d.failedEditReruns)} desc="構造化記録で同じコマンドを再実行した候補"/>
  </div>
+ <details className="panel"><summary>補足データ：参照・変更対象、操作遷移、検証・重複</summary><div className="diagnostic-sections">
  <Section title="期間内の作業根拠・集計" desc="この詳細表は選択期間の操作記録に基づきます。上部のグラフは全観測範囲の分類なので、期間をまたぐセッションでは異なることがあります。変更先・操作種別からセッションを重複なしで分類。実装とテストを同時変更した場合は実装変更に分類し、他の複数領域は複合変更として扱います。真の目的・完了品質ではありません。">
    {d.workGroups.length?<Table heads={['作業分類','セッション数','総トークン（記録分）','中央値','トークン記録数']}>{d.workGroups.map(r=><tr key={r.type}><td>{WORK_NAMES[r.type]}</td><td>{n(r.count)}</td><td>{n(r.total)}</td><td>{n(r.median)}</td><td>{n(r.tokenN)}</td></tr>)}</Table>:empty}
    <p className="muted">使用量は選択期間内のセッション全体の記録であり、個々の作業に帰属する消費量ではありません。同一分類でも難易度は異なります。</p>
  </Section>
- <details className="panel"><summary>補足データ：参照・変更対象、操作遷移、検証・重複</summary><div className="diagnostic-sections"><Section title="参照・変更対象の内訳" desc="識別できたファイルパスを種類別に分類。1ログ行・操作・パスにつき1件。同一セッションで別の行に再出現したものを反復として計測します。">
+<Section title="参照・変更対象の内訳" desc="識別できたファイルパスを種類別に分類。1ログ行・操作・パスにつき1件。同一セッションで別の行に再出現したものを反復として計測します。">
    <p className="muted">構造化 {n(d.fileSources.observed)} 件 / 旧ログ・静的 {n(d.fileSources.static)} 件 / セッション時の作業ディレクトリ外 {n(d.outside)} 件（別リポジトリとは限りません）</p>
    {d.fileTypes.length?<Table heads={['対象の種別','読込記録','読込パス数','再読込率','変更記録','変更パス数','再変更率']}>{d.fileTypes.map(r=><tr key={r.category}><td>{FILE_NAMES[r.category]}</td><td>{n(r.read)}</td><td>{n(r.readUnique)}</td><td>{ratio(r.readRepeat,r.read)}</td><td>{n(r.edit)}</td><td>{n(r.editUnique)}</td><td>{ratio(r.editRepeat,r.edit)}</td></tr>)}</Table>:empty}
    <p>AGENTS.md・スキル・設計資料への読込集中や、ソースコード・テストなどの反復変更を確認できます。ファイル内容や実際の読込量は測定していません。</p>

@@ -24,11 +24,11 @@ export function trendAxisMax(data:TrendPoint[],stack:boolean):number|undefined{
  return Math.ceil(max/step)*step;
 }
 
-export function TrendCharts({data,options,stack=false}:{data:TrendPoint[];options?:Options;stack?:boolean}){
+export function TrendCharts({data,options,stack=false,onPoint}:{data:TrendPoint[];options?:Options;stack?:boolean;onPoint?:(key:string)=>void}){
  const shared=useMemo(()=>({...options,yMin:0,yMax:trendAxisMax(data,stack),trendOverlay:true}),[data,options,stack]);
  const Bars=stack?StackedBarChart:SimpleBarChart;
  if(!data.length)return <p>対象データがありません</p>;
  return <div role="group" aria-label="棒グラフと折れ線グラフ">
-  <Bars data={data} options={shared}/>
+  <Bars data={data} options={shared} onPoint={onPoint}/>
  </div>;
 }

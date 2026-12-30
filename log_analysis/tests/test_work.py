@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .. import work
-from ..behavior import classify,extract
+from .. import classification as work
+from ..adapters.codex.behavior import extract
+from ..classification import classify_shell as classify
 from ..collector import collect
 from ..validate import validate
 from .test_v26 import event,item,put,call

@@ -1,4 +1,4 @@
-import type {Action} from './behavior';
+import type {Action} from './behavior-analysis';
 import type {Agent} from './activity';
 
 export type WorkFile={session_id:string;line_no:number;timestamp:string;operation:'read'|'edit';path:string;category:string;scope:'inside_cwd'|'outside_cwd';evidence:'observed'|'static'};
@@ -7,13 +7,19 @@ export const FILE_NAMES:Record<string,string>={
  source:'ソースコード',test:'テスト・フィクスチャ',ci:'CI/CD',infrastructure:'インフラ・コンテナ',build_config:'ビルド・開発ツール設定',dependency:'依存関係',config:'設定',
  documentation:'その他ドキュメント',generated:'生成物・依存ライブラリ',data:'データ・その他資産',unknown:'分類不能'
 };
-export const INTENT_NAMES:Record<string,string>={specification:'仕様策定',design:'設計',implementation:'実装・修正',review:'レビュー',investigation:'調査・障害対応',verification:'テスト・検証',environment:'環境整備',documentation:'文書作成',agent_rules:'エージェント・スキル',unclassified:'判定不能'};
+export const INTENT_NAMES:Record<string,string>={specification:'仕様策定',design:'設計',implementation:'実装・修正',feature_addition:'機能追加',bugfix:'障害・不具合修正',review:'レビュー',investigation:'調査・障害対応',verification:'テスト・検証',environment:'環境整備',documentation:'文書作成',agent_rules:'エージェント・スキル',unclassified:'判定不能'};
 export const WORK_NAMES:Record<string,string>={
  agent_rules:'エージェント・スキル整備',specification:'仕様書変更',design:'設計書・ADR変更',implementation:'実装変更',test_creation:'テスト変更',
  environment:'環境・設定変更',documentation:'文書変更',other_change:'その他の変更',mixed_change:'複数領域の変更',change_unknown:'変更先不明',
  verification:'検証あり・変更記録なし',review:'差分確認・レビュー候補',investigation:'検索・読込・調査候補',environment_operation:'環境操作',operation:'その他の操作',
  unknown:'分類不能',no_evidence:'作業記録なし',uncollected:'未解析'
 };
+export function workName(type:string){
+ if(type==='__other')return 'その他の分類';
+ if(type==='intent:mixed')return '複数の目的候補';
+ if(type==='intent:missing')return '指示記録なし';
+ return (type.startsWith('intent:')?INTENT_NAMES[type.slice(7)]:WORK_NAMES[type])??type;
+}
 export const PHASE_NAMES:Record<string,string>={investigate:'調査・読込',review:'差分確認',change:'変更',verify:'検証',build:'ビルド',environment:'環境操作',git_management:'Git操作',execution:'汎用操作',unknown:'未分類',mixed:'複合操作'};
 export const VERIFY_NAMES:Record<string,string>={test:'テスト',lint:'Lint・静的検査',typecheck:'型検査',verification:'その他・複合検証'};
 const groups:Record<string,string>={
@@ -45,11 +51,11 @@ export function classifyWorkBySession(actions:Action[],files:WorkFile[],ids:stri
  const byActions=by(actions,r=>r.session_id),byFiles=by(files,r=>r.session_id);
  return new Map(ids.map(id=>[id,decide(byActions.get(id)??[],byFiles.get(id)??[],covered.has(id)).type]));
 }
-function verification(rows:Action[]){
+export function verification(rows:Action[]){
  const lines=new Map<number,Action[]>();for(const r of rows){const a=lines.get(r.line_no)??[];a.push(r);lines.set(r.line_no,a)}
  const last=new Map<string,{after:number;outcome:string}>();
- let edits=0;const runs:{family:string;source:'observed'|'static';repeat:boolean;failedEditRerun:boolean;outcome:string}[]=[];
- for(const [_,line] of [...lines].sort((a,b)=>a[0]-b[0])){
+ let edits=0;const runs:{line:number;family:string;source:'observed'|'static';repeat:boolean;failedEditRerun:boolean;outcome:string}[]=[];
+ for(const [lineNumber,line] of [...lines].sort((a,b)=>a[0]-b[0])){
    const change=line.some(x=>x.kind==='edit'||x.kind==='edit_file');
    const source=line.some(x=>x.kind==='observed_event')?'observed':'static';
    const outcome=line.find(x=>x.kind==='work_verify_result')?.target??'unknown';
@@ -57,7 +63,7 @@ function verification(rows:Action[]){
    for(const signature of signatures){
      const key=source+':'+signature;const previous=last.get(key);
      const family=signature.split(':',1)[0];
-     runs.push({family,source,repeat:!!previous,failedEditRerun:!!previous&&source==='observed'&&previous.outcome==='failed'&&edits>previous.after,outcome});
+     runs.push({line:lineNumber,family,source,repeat:!!previous,failedEditRerun:!!previous&&source==='observed'&&previous.outcome==='failed'&&edits>previous.after,outcome});
      last.set(key,{after:edits+Number(change),outcome});
    }
    edits+=Number(change);

@@ -1,6 +1,6 @@
 import unittest,tempfile,json
 from pathlib import Path
-from ..behavior import extract
+from ..adapters.codex.behavior import extract
 class BehaviorTest(unittest.TestCase):
     def test_actions(self):
         with tempfile.TemporaryDirectory() as d:
@@ -32,7 +32,7 @@ class BehaviorTest(unittest.TestCase):
             self.assertEqual([r[3] for r in rows if r[2]=='read_file'],['/repo/README.md','/repo/b.md'])
 
     def test_unknown_and_cd(self):
-        from ..behavior import classify
+        from ..classification import classify_shell as classify
         details=[]
         self.assertEqual(classify('unknown_command foo','/repo',details),[('other',[])])
         self.assertEqual(details,[('unknown_detail','unknown_command | 未対応コマンド・引数')])

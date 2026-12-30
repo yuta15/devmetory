@@ -2,11 +2,10 @@
 import argparse
 import csv
 from collections import defaultdict
-from contextlib import closing
 from pathlib import Path
 import random
-import sqlite3
-from . import work
+from . import classification as work
+from .storage import open_read_model
 
 COMMAND_LABELS={'read','search','edit','test','git','external_tool','inspection','filesystem','execution','dependency','build','infrastructure','database','shell_control','other'}
 USER_LABELS={'human','not_counted'}
@@ -16,28 +15,28 @@ FIELDS=['domain','session_id','log_path','line_no','stratum','predicted','expect
 def samples(db, output, per_stratum=15, seed=26, work_only=False):
     if per_stratum<1: raise ValueError('per-stratum must be positive')
     buckets=defaultdict(list)
-    with closing(sqlite3.connect(Path(db).resolve().as_uri()+'?mode=ro',uri=True)) as c:
+    with open_read_model(db) as reader:
         if work_only:
-            for sid,log,n,op,path,category in c.execute("""SELECT w.session_id,s.path,w.line_no,w.operation,w.path,w.category FROM analysis_work_files w JOIN sessions s USING(session_id) ORDER BY w.session_id,w.line_no,w.operation,w.path"""):
+            for sid,log,n,op,path,category in reader.rows("""SELECT w.session_id,s.path,w.line_no,w.operation,w.path,w.category FROM analysis_work_files w JOIN sessions s USING(session_id) ORDER BY w.session_id,w.line_no,w.operation,w.path"""):
                 row=('file',sid,log,n,category,category,'',op+': '+path)
                 buckets[('file',category)].append(row)
             hints=defaultdict(set)
-            for sid,log,n,tag in c.execute("""SELECT b.session_id,s.path,b.line_no,b.target FROM analysis_behavior b JOIN sessions s USING(session_id) WHERE b.kind='work_intent_hint' ORDER BY b.session_id,b.line_no,b.target"""):
+            for sid,log,n,tag in reader.rows("""SELECT b.session_id,s.path,b.line_no,b.target FROM analysis_behavior b JOIN sessions s USING(session_id) WHERE b.kind='work_intent_hint' ORDER BY b.session_id,b.line_no,b.target"""):
                 hints[(sid,log,n)].add(tag)
             for (sid,log,n),tags in hints.items():
                 label='|'.join(sorted(tags))
                 row=('intent',sid,log,n,label,label,'','')
                 buckets[('intent',label)].append(row)
         else:
-            for sid,path,n,kind in c.execute("""SELECT a.session_id,s.path,a.line_no,a.kind FROM activity a JOIN sessions s USING(session_id)
+            for sid,path,n,kind in reader.rows("""SELECT a.session_id,s.path,a.line_no,a.kind FROM activity a JOIN sessions s USING(session_id)
                 WHERE a.kind IN ('user_message','user_message_child','user_message_fallback') ORDER BY a.session_id,a.line_no"""):
                 row=('user',sid,path,n,kind,'human' if kind=='user_message' else 'not_counted','')
                 buckets[(row[0],kind)].append(row)
             # Canonical command and agent rows only; export labels, not arguments.
             grouped=defaultdict(list)
-            for sid,n,k,t in c.execute("SELECT session_id,line_no,kind,target FROM analysis_behavior ORDER BY session_id,line_no,kind,target"):
+            for sid,n,k,t in reader.rows("SELECT session_id,line_no,kind,target FROM analysis_behavior ORDER BY session_id,line_no,kind,target"):
                 grouped[(sid,n)].append((k,t))
-            for sid,path,n,typ in c.execute("""SELECT e.session_id,s.path,e.line_no,e.event_type FROM canonical_structured_events e JOIN sessions s USING(session_id)
+            for sid,path,n,typ in reader.rows("""SELECT e.session_id,s.path,e.line_no,e.event_type FROM canonical_structured_events e JOIN sessions s USING(session_id)
                 WHERE e.event_type IN ('CommandExecution','CollabAgentToolCall') ORDER BY e.session_id,e.line_no"""):
                 rows=grouped[(sid,n)]
                 if typ=='CommandExecution':

@@ -26,13 +26,15 @@ http://127.0.0.1:8765 を開く。Python 3.11以上、uv、Node/npm、makeが必
 | フロントのビルド | `make build` | Vite |
 | 収集＋ビルド | `make publish` | ローカルの手順。公開サービスへのアップロードではない |
 | 停止 | サーバ端末で Ctrl+C | SQLiteの元DBは残る |
-| テスト | `make test` | 実ログを書き換えない合成テスト |
+| テスト | `make test` | 合成データの回帰テスト、モジュール依存の検査、フロントエンドのテスト |
 
 DATEフィルタや表示ページだけの変更はUIで行う。収集後は画面の再読込みアイコンを使用する。セッションログの時間はUTC、表示はJST。
 
 ## 3. 既存データを引き継ぐ
 
-v28〜v30からv31への更新はDBスキーマの変更なし。以前の `analytics.sqlite3` を新しいプロジェクト直下へコピーする。バックアップを保持する。
+Core のモジュラーモノリス化では、既存のマルチエージェント DB と配信用コピーを引き継げる。この変更に伴う移行コマンド、強制再収集、Hook の再登録は不要。
+
+v31 の Codex DB を使用する場合は、既存の `analytics.sqlite3` をバックアップする。初回の収集・検証・スナップショットで出典表を追加し、既存行を Codex に帰属させる。既存の分析行の再収集は必須ではない。旧版へ戻す場合はバックアップを復元する。
 
 ```bash
 make setup
@@ -45,6 +47,8 @@ make start
 
 分類・特徴量の仕様を変更した場合は全対象を同じプロファイルで再解析。完全に別データセットにする場合は、旧DBをバックアップして別の作業ディレクトリで新規収集する。配信用DBも更新する。
 
+開発プロセスの工程推定と改善候補を既存 DB に反映するには `make collect` を実行する。行動解析の版を更新したため、対象の元ログは増分収集でも再解析される。全対象を明示的に再解析する場合は `make collect FORCE=1` を使用する。元ログを参照できない履歴では既存の操作・使用量を表示し、新しい工程の根拠や候補が不足する。テーブル構成の変更は不要。
+
 ## 4. カスタムログルート
 
 ```bash
@@ -52,7 +56,7 @@ uv run python -m log_analysis.collector /path/to/project --root /path/to/session
 uv run python -m log_analysis.validate --root /path/to/sessions --db analytics.sqlite3 --directory /path/to/project
 ```
 
-GUI配信用の `log_analysis/snapshot.py` はプロジェクト直下のanalytics.sqlite3を固定参照する。既定と異なるログルートを使う場合は上記のvalidateがerrorなしで終了したことを確認してから `uv run python -m log_analysis.snapshot` を実行する。その後にビルドする。Makefileのvalidate既定ルートと異なることに注意する。
+Makefile でも同じ条件を指定できる。例は `make collect AGENT=codex ROOT=/path/to/sessions DIR=/path/to/project`。独立した検証用コピーは `DB=/path/to/test.sqlite3 FRONTEND_DIR=/path/to/preview` で出力先を切り替える。 `AGENT=claude-code` の ROOT は projects 相当のディレクトリ。検証範囲を単一エージェントに絞っても、配信用コピーには DB の他の行も含まれる。
 
 ## 5. 独自プロファイル
 
@@ -150,3 +154,22 @@ JSONのexpectedにはsimilar/different/unknown。スコアに引っ張られず�
 DB、ログ、監査サンプル、node_modules、distなどはGit管理対象外とする。既存.gitignoreの対象を確認し、別名の個人データやサンプルもcommitしない。成果物を共有する際は、DBを同梱しない。
 
 サーバをlocalhost以外へ公開しない。リモート閲覧を提供する場合は認証、アクセス制御、暗号化、プライバシー設計を別途検討する。
+
+
+## 10. Hook の導入・復旧
+
+```bash
+make hook-install AGENT=codex
+make hook-install AGENT=claude-code
+make hook-status
+make hook-drain
+make snapshot
+make hook-uninstall AGENT=codex
+```
+
+- 対応下限は Codex CLI 0.180.0、Claude Code 2.1.0。導入前に `--version` とユーザーの JSON 設定を検査する。Hook 導入はエージェントのインストールを伴わない。Codex は `/hooks` で各登録を確認・承認する。Claude Code の Hook は、CLI が適用する設定の優先順位、信頼、管理ポリシーに従う。 [Codex Hooks](https://developers.openai.com/codex/hooks) [Claude Code Hooks](https://code.claude.com/docs/en/hooks)
+- `hook-status` は設定に存在するイベントと未処理ファイル数を示す。CLI 内の有効化、信頼、管理ポリシーは各 CLI 内で確認する。 `make setup` はアプリの依存関係を導入する。
+- ユーザー設定の既存内容は保持する。変更前の内容は同じディレクトリの `hooks.json.devmetry.bak` または `settings.json.devmetry.bak` へアクセス権を絞って保存する。設定は一時ファイルから置換する。失敗時はエラーを確認し、必要に応じてバックアップとの差分を確認して復元する。現在の設定に後から加わった変更があればそちらも保持する。
+- Hook コマンドは設定時点のチェックアウトと Python の位置を解決する。別端末、チェックアウト移動、仮想環境を作り直した場合は再設定する。独自プロファイルを使う場合は収集・検証と同じ `PROFILE` を `hook-install` に渡す。プロファイルの異なる DB への書き込みは保留する。
+- Hook が更新するのは既定の元 DB。DB・通知ファイルはローカルに置く。 `hook-drain` で保留中のファイルを再読し、 `make snapshot` の後にブラウザを再読み込みする。対象ログの保持期間切れや未対応のログ配置が原因の場合は、対象を確認して手動収集する。Codex の既定探索には `archived_sessions` が含まれない。
+- クラッシュやタイムアウトで追いかけ収集が途切れても、書き込み済みの通知は後から再処理できる。異常な通知 JSON が残った場合は `analytics.sqlite3.hooks/` 内の対象ファイルを調べる。通知には ID とパスが含まれるため共有しない。

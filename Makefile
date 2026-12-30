@@ -1,17 +1,30 @@
 PYTHON := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 PROFILE ?=
+AGENT ?=
+DB ?= analytics.sqlite3
+FRONTEND_DIR ?= frontend
+SOURCE_ARGS = --agent "$(if $(AGENT),$(AGENT),auto)" $(if $(ROOT),--root "$(ROOT)",)
+VERIFY_ARGS = $(SOURCE_ARGS) --db "$(DB)" $(if $(DIR),--directory "$(DIR)",)
 export CODEX_ANALYTICS_PROFILE := $(if $(PROFILE),$(abspath $(PROFILE)),)
-.PHONY: setup collect validate snapshot build start publish test
+.PHONY: setup collect validate snapshot build start publish test hook-install hook-uninstall hook-status hook-drain
 setup:
 	uv sync --locked
 	cd frontend && npm install
 collect:
-	$(PYTHON) -m log_analysis.collector $(if $(DIR),"$(DIR)",) --db analytics.sqlite3 $(if $(FORCE),--force,)
-	$(MAKE) snapshot DIR="$(DIR)"
+	$(PYTHON) -m log_analysis.collector $(if $(DIR),"$(DIR)",) $(SOURCE_ARGS) --db "$(DB)" $(if $(FORCE),--force,)
+	$(MAKE) snapshot
 validate:
-	$(PYTHON) -m log_analysis.validate --db analytics.sqlite3 $(if $(DIR),--directory "$(DIR)",)
-snapshot: validate
-	$(PYTHON) -m log_analysis.snapshot
+	$(PYTHON) -m log_analysis.validate $(VERIFY_ARGS)
+snapshot:
+	$(PYTHON) -m log_analysis.snapshot $(VERIFY_ARGS) --frontend "$(FRONTEND_DIR)"
+hook-install:
+	$(PYTHON) -m log_analysis.hooks install $(if $(AGENT),--agent "$(AGENT)",) $(if $(PROFILE),--profile "$(abspath $(PROFILE))",)
+hook-uninstall:
+	$(PYTHON) -m log_analysis.hooks uninstall $(if $(AGENT),--agent "$(AGENT)",)
+hook-status:
+	$(PYTHON) -m log_analysis.hooks status $(if $(AGENT),--agent "$(AGENT)",)
+hook-drain:
+	$(PYTHON) -m log_analysis.hooks drain
 build:
 	cd frontend && npm run build
 publish: collect

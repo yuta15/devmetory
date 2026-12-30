@@ -11,6 +11,6 @@ export function SessionSummary({row,rows,actions,prompts}:{row:SessionRecord;row
   <div className="session-kpis">{[['総トークン',row.total],['非キャッシュ入力',row.uncached],['出力トークン',row.output]].map(([k,v])=><div key={String(k)}><span>{k}</span><strong>{n(v as number|null)}</strong><small>tokens</small></div>)}</div>
   <h4>操作の内訳</h4><dl className="session-actions">{[['更新イベント',row.events],['追加指示',row.users],['検索',row.searches],['読込',row.reads],['変更',row.edits],['検証',row.tests]].map(([k,v])=><div key={String(k)}><dt>{k}</dt><dd>{n(v as number|null)}</dd></div>)}</dl>
   {!row.complete&&<p className="analysis-note">選択期間の外にも記録があります。表示する使用量・操作量は選択期間内のみです。</p>}
-  <details className="advanced-controls" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary>近い作業と比較する</summary>{open&&<SessionComparison row={row} rows={rows} actions={actions} prompts={prompts}/>}</details>
+  {row.events===0?<p className="muted">選択期間に使用量の更新記録がありません。</p>:<details className="advanced-controls" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary>近い作業と比較する</summary>{open&&<SessionComparison row={row} rows={rows} actions={actions} prompts={prompts}/>}</details>}
  </section>;
 }

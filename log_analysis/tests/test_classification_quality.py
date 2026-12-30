@@ -1,7 +1,7 @@
 import unittest,json,tempfile
 from pathlib import Path
-from ..behavior import classify
-from ..activity import extract
+from ..classification import classify_shell as classify
+from ..adapters.codex.activity import extract
 
 class GoldenClassification(unittest.TestCase):
     def test_commands(self):

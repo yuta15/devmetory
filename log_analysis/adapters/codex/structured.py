@@ -2,26 +2,7 @@
 import json, hashlib, posixpath, re
 from datetime import datetime, timezone
 from collections import Counter
-from . import work as work_analysis
-SCHEMA='''CREATE TABLE IF NOT EXISTS structured_events(session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,line_no INTEGER,thread_id TEXT,item_id TEXT,turn_id TEXT,event_type TEXT,timestamp TEXT,started_ms INTEGER,completed_ms INTEGER,status TEXT,exit_code INTEGER,fingerprint TEXT,PRIMARY KEY(session_id,line_no));
-CREATE INDEX IF NOT EXISTS structured_identity ON structured_events(thread_id,item_id);
--- Keep the source rows; only the analysis views choose a canonical copy.
-CREATE VIEW IF NOT EXISTS canonical_structured_events AS
-SELECT session_id,line_no,thread_id,item_id,turn_id,event_type,timestamp,started_ms,completed_ms,status,exit_code,fingerprint
-FROM (
- SELECT e.*,ROW_NUMBER() OVER (
-  PARTITION BY CASE WHEN NULLIF(thread_id,'') IS NULL OR NULLIF(item_id,'') IS NULL THEN session_id END,
-               CASE WHEN NULLIF(thread_id,'') IS NULL OR NULLIF(item_id,'') IS NULL THEN line_no END,
-               thread_id,item_id,fingerprint
-  ORDER BY CASE WHEN session_id=thread_id THEN 0 ELSE 1 END,session_id,line_no
- ) AS copy_rank FROM structured_events e
-) WHERE copy_rank=1;
-CREATE VIEW IF NOT EXISTS analysis_behavior AS
-SELECT b.* FROM behavior b
-LEFT JOIN structured_events e ON e.session_id=b.session_id AND e.line_no=b.line_no
-LEFT JOIN canonical_structured_events c ON c.session_id=b.session_id AND c.line_no=b.line_no
-WHERE e.line_no IS NULL OR c.line_no IS NOT NULL;
-'''
+from ... import classification as work_analysis
 def records(path):
     with path.open(encoding='utf-8') as f:
         for n,line in enumerate(f,1):
@@ -83,7 +64,7 @@ def agent_operation(value):
     return AGENT_OPS.get(re.sub(r'[^a-z0-9]', '',value.casefold()),'unknown')
 
 def actions(path,cwd,classify):
-    rows=[]; seen=set(); types=set()
+    rows=[]; seen=set(); types=set(); commands={}
     for n,e in records(path):
         p,i=item(e)
         if i is None or not e.get('timestamp'): continue
@@ -96,14 +77,19 @@ def actions(path,cwd,classify):
         if isinstance(p.get('started_at_ms'),int) and isinstance(p.get('completed_at_ms'),int) and p['completed_at_ms']>=p['started_at_ms']: add('duration_ms',k,p['completed_at_ms']-p['started_at_ms'])
         if k=='CommandExecution':
             work=i.get('cwd') or cwd; details=[]; parsed=i.get('parsed_cmd'); ops=[]
+            command=i.get('command')
+            previous=work_analysis.previous_command(commands,command,work,n,p.get('thread_id'))
+            if previous is not None: add('process_command_repeat',amount=previous)
+            exit_code=i.get('exit_code')
+            if type(exit_code) is int: add('process_exit_code',amount=exit_code)
             if isinstance(parsed,list) and parsed and all(isinstance(x,dict) and x.get('type') in ('read','list_files','search') for x in parsed):
                 ops=[('read' if x['type']=='read' else 'search',[x['path']] if isinstance(x.get('path'),str) else []) for x in parsed]
-            else: ops=classify(i.get('command'),work,details)
+            else: ops=classify(command,work,details)
             resolved=ops or [('other',[])]
-            signature=work_analysis.verification_evidence(i.get('command'),work,resolved)
+            if any(kind=='git' for kind,_ in resolved): add('process_workdir',posixpath.normpath(work))
+            signature=work_analysis.verification_evidence(command,work,resolved)
             if signature:
                 add('work_verify_run',signature)
-                exit_code=i.get('exit_code')
                 result='failed' if i.get('status')=='failed' or (type(exit_code) is int and exit_code!=0) else 'exit_zero' if type(exit_code) is int and exit_code==0 else 'unknown'
                 add('work_verify_result',result)
             has_unknown=any(a=='other' for a,_ in resolved)
@@ -125,6 +111,11 @@ def actions(path,cwd,classify):
             add('collab_tool',tool if isinstance(tool,str) else 'unknown')
             add('agent_observed',op)
             add('agent_'+op); add('agent')
+            receivers=i.get('receiver_thread_ids')
+            if isinstance(receivers,list):
+                for receiver in dict.fromkeys(value for value in receivers if isinstance(value,str)
+                                              and re.fullmatch(r'[a-fA-F0-9-]{36}',value)):
+                    add('process_agent_target',receiver)
             if op=='unknown': add('unknown_detail','CollabAgentToolCall | 操作種別未対応')
         elif k=='SubAgentActivity':
             # Lifecycle notifications are not equivalent to a tool call.

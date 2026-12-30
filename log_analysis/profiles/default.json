@@ -449,6 +449,8 @@
     "specification": "(?:仕様書?|要件)(?:を|の)?\\s*(?:策定|定義|作成|整理|決め|明確)|\\b(?:define|draft|write|update)\\s+(?:the\\s+)?(?:spec(?:ification)?|requirements?)\\b",
     "design": "(?:設計書?|アーキテクチャ)(?:を|の)?\\s*(?:作成|策定|検討|変更|見直|決め|して)|(?:設計して|設計したい|ADRを作成)|\\b(?:design|architect)\\s+(?:a|the|an|this|new)\\b",
     "implementation": "(?:実装|修正|リファクタリング)(?:を)?\\s*(?:して|する|しよう|したい|お願い|進め|対応|版)|(?:コード|機能)(?:を|の)?\\s*(?:追加|変更|修正|実装)|\\b(?:implement|fix|refactor|add)\\s+(?:a|an|the|this|support|feature|function)\\b",
+    "feature_addition": "(?:新機能を?(?:追加|実装)|機能(?:を|の)?追加)|\\b(?:add|implement|introduce)\\s+(?:(?:a|the)\\s+)?(?:new\\s+)?feature\\b",
+    "bugfix": "(?:障害|不具合|バグ|エラー)(?:を|の)?\\s*(?:修正|直し|解消)|\\b(?:fix|resolve)\\s+(?:(?:a|the|this)\\s+)?(?:bug|error|regression)\\b",
     "review": "(?:レビュー(?:して|を|お願い|しよう)|(?:PR|プルリク|コード|実装|設計)(?:の|を)?\\s*(?:確認|評価|レビュー)|(?:実装|PR|コード)(?:どう思う|どうかな))|\\b(?:review|inspect)\\s+(?:the\\s+|this\\s+)?(?:pr|pull request|code|implementation|design)\\b",
     "investigation": "(?:原因(?:を|の)?\\s*(?:調査|特定|確認|究明)|(?:エラー|障害|不具合)(?:の|を)?\\s*(?:調査|分析|特定)|調査(?:して|したい|を)|なぜ.*(?:失敗|エラー|動かない))|\\b(?:debug|investigate|diagnose|troubleshoot)\\b",
     "verification": "(?:テストコード|テスト|試験|検証)(?:を|の)?\\s*(?:実施|実行|追加|作成|して|しよう|したい)|\\b(?:run|write|add|execute)\\s+(?:the\\s+|unit\\s+|integration\\s+)?tests?\\b",

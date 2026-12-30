@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from .. import prompt_features as pf
-from .. import work
+from .. import classification as pf
+from .. import classification as work
 from ..collector import collect
 from ..validate import validate
 from .test_v26 import put,event

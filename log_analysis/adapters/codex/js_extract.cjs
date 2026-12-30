@@ -1,5 +1,5 @@
 // Parse only: never evaluate logged JavaScript.
-const ts = require(process.env.CODEX_TS || '../frontend/node_modules/typescript');
+const ts = require(process.env.CODEX_TS || '../../../frontend/node_modules/typescript');
 const readline = require('node:readline');
 function literal(n) {
  if (!n) return undefined;

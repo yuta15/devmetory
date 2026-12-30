@@ -18,7 +18,8 @@ Devmetry は、AIコーディングエージェントの活動履歴から、ト
 
 ```mermaid
 flowchart LR
-    S["Codex ローカル JSONL"] --> C["Python 収集・正規化・分類"]
+    S["Codex / Claude Code のローカル JSONL"] --> C["アダプター → 共通収集・分類"]
+    K["任意の完了 Hook"] --> C
     C --> DB[("SQLite")]
     S --> V["検証"]
     DB --> V
@@ -28,6 +29,8 @@ flowchart LR
 ```
 
 独自の分析API・外部LLM・リモートDBを必要としません。初回の依存関係取得を除き、収集・分析・表示はローカルで完結します。
+
+Core は収集、分類、保存、品質検証、Hook を公開インターフェースで接続するモジュラーモノリスです。CLI がアダプターを登録し、SQLite の読み取り専用モデルを検証と監査から利用します。依存方向と公開インターフェースは `make test` で検査します。 [アーキテクチャ](docs/design/architecture.md)
 
 ## セットアップ
 
@@ -53,13 +56,25 @@ make collect DIR=/path/to/project
 make collect FORCE=1
 ```
 
+`make collect` は既定ルートから利用可能なエージェントを検出します。個別収集は `make collect AGENT=codex` または `make collect AGENT=claude-code`。複数ソースを収集した場合は、ダッシュボードの「収集元エージェント」で切り替えられます。
+
+### Hook で収集する
+
+```bash
+make hook-install AGENT=codex
+make hook-install AGENT=claude-code
+make hook-status
+```
+
+利用するエージェントだけに導入します。Codex は `/hooks` から承認します。Hook は対象ログをバックグラウンドで収集します。ダッシュボードに反映するには `make snapshot` を実行して再読み込みします。解除は `make hook-uninstall AGENT=codex` など、保留中の通知の再試行は `make hook-drain` です。
+
 既存DBの利用、検証手順、独自分類ルールは [運用ガイド](docs/operations/local-operations.md) を参照してください。
 
 ## 利用時の注意
 
 - トークン消費量や追加指示数が大きいこと自体は、低品質・非効率・手戻りの証明ではありません。
 - 作業の基本集計単位はセッションです。1セッションが複数タスクを含むことがあります。子エージェントの消費を親タスク単位へ再配賦していません。
-- 構造化ログを優先しますが、古いログの静的解析・欠損・未分類も存在します。
+- 構造化ログを優先しますが、古いログの静的解析・欠損・未分類も存在します。Claude Code は公開資料で確認したトップレベルの応答使用量と操作を扱い、人間指示の由来、子エージェントの内訳、作業全体の完了は未取得です。
 - 分類ルール・類似度閾値は現時点の初期設定です。意味的妥当性は実データに手動ラベルを付けて評価する必要があります。
 - DBや出力に本文を保存しない設計ですが、ファイルパス、リポジトリ、セッション識別子、特徴量ハッシュなどを含みます。公開・外部送信しないでください。
 

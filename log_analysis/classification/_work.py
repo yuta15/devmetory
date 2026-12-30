@@ -6,22 +6,8 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS work_file_events(
-    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-    line_no INTEGER NOT NULL, timestamp TEXT NOT NULL,
-    operation TEXT NOT NULL CHECK(operation IN ('read','edit')),
-    path TEXT NOT NULL, category TEXT NOT NULL, scope TEXT NOT NULL,
-    evidence TEXT NOT NULL CHECK(evidence IN ('observed','static')),
-    PRIMARY KEY(session_id,line_no,operation,path)
-);
-CREATE INDEX IF NOT EXISTS work_file_time ON work_file_events(timestamp);
-CREATE VIEW IF NOT EXISTS analysis_work_files AS
-SELECT w.* FROM work_file_events w
-LEFT JOIN structured_events e ON e.session_id=w.session_id AND e.line_no=w.line_no
-LEFT JOIN canonical_structured_events c ON c.session_id=w.session_id AND c.line_no=w.line_no
-WHERE e.line_no IS NULL OR c.line_no IS NOT NULL;
-"""
+from ._shell_tokens import split_commands
+
 FILE_CATEGORIES = (
     'agent_guide','skill','agent_definition','specification','design','adr','test',
     'ci','infrastructure','build_config','dependency','config','source','documentation',
@@ -35,7 +21,7 @@ from functools import lru_cache
 
 @lru_cache(maxsize=8)
 def load_profile(override=''):
-    default=json.loads((Path(__file__).parent/'profiles/default.json').read_text())
+    default=json.loads((Path(__file__).parents[1]/'profiles/default.json').read_text())
     if override:
         custom=json.loads(Path(override).expanduser().read_text())
         if set(custom)-{'file_rules','intent_patterns'}: raise ValueError('Unknown profile field')
@@ -119,7 +105,6 @@ def verification_evidence(command,cwd,operations):
     if not any(kind=='test' for kind,_ in operations): return None
     sig=verification_signature(command,cwd)
     if not sig: return None
-    from .shell_scan import split_commands
     import shlex
     try:
         if isinstance(command,list):

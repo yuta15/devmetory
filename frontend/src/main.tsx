@@ -1,91 +1,297 @@
-import React,{useEffect,useState,useMemo} from 'react';
+import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ThemeProvider,createTheme,Paper,Button as MuiButton,TextField,MenuItem,Autocomplete,Alert,CssBaseline,IconButton,Tooltip,SvgIcon} from '@mui/material';
+import {Alert,Autocomplete,Button,Chip,CssBaseline,IconButton,MenuItem,SvgIcon,TextField,ThemeProvider,Tooltip,createTheme} from '@mui/material';
 import {DateField} from './date-field';
-import {agentKind} from './activity';
-const Tile=({children,className}:any)=><Paper elevation={0} className={className}>{children}</Paper>;
-const Button=({kind,size,...p}:any)=><MuiButton size="small" {...p}/>;
-const TextInput=({labelText,...p}:any)=><TextField fullWidth size="small" label={labelText} slotProps={{inputLabel:{shrink:true}}} {...p}/>;
-const Select=({labelText,children,...p}:any)=><TextField select fullWidth size="small" label={labelText} {...p}>{children}</TextField>;
-const SelectItem=({text,...p}:any)=><MenuItem {...p}>{text}</MenuItem>;
-const HeaderIcon=({name}: {name:"sun"|"moon"|"refresh"})=><SvgIcon fontSize="small">{name==="sun"?<><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" strokeWidth="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></>:name==="moon"?<path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z"/>:<path d="M17.65 6.35A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.76-4.24L13 11h9V2z"/>}</SvgIcon>;
-const InlineNotification=({title,subtitle}:any)=><Alert severity="error">{title}: {subtitle}</Alert>;
-function Theme({theme,className,children}:any){const dark=theme==='g100';const t=useMemo(()=>createTheme({palette:{mode:dark?'dark':'light',primary:{main:dark?'#aecbfa':'#1a73e8'}},shape:{borderRadius:12},typography:{fontFamily:'Roboto, Noto Sans JP, system-ui, sans-serif',fontSize:14,button:{textTransform:'none'}}}),[dark]);return <ThemeProvider theme={t}><CssBaseline/><div className={className}>{children}</div></ThemeProvider>}
-
-import {SimpleBarChart,StackedBarChart,LineChart,ScatterChart} from './charts';
-import {ActivityView, type Activity, type Agent} from './activity';
-import initSqlJs from 'sql.js';
-import wasm from 'sql.js/dist/sql-wasm.wasm?url';
-import './style.scss';
-import {Behavior,features,type Action} from './behavior';
+import {Behavior} from './behavior';
+import {behaviorNames} from './behavior-analysis';
 import {Explore} from './explore';
 import {WorkView} from './work-view';
-import {classifyWorkBySession,WORK_NAMES, type WorkFile} from './work-analysis';
+import {ActivityCosts,ActivityPeriod,ActivityTimeline,signalDetails} from './activity-cost-view';
+import {activityNames,activitySessions,indexActivity,overlapSignals} from './activity-cost';
+import {workName} from './work-analysis';
 import {SimilarityView} from './similarity-view';
 import {PeriodControls} from './period-controls';
-import {TrendCharts} from './trend-charts';
 import {SessionSummary} from './session-summary';
-import {previousRange,periodStatus,completePeriod} from './period-analysis';
+import {previousRange,periodStatus} from './period-analysis';
 import {WorkCharts} from './work-charts';
-import type {PromptFeature,SessionRecord} from './similarity';
+import {LineChart} from './charts';
+import {drill,goBack,initialNavigation,openPage,pages,type Drill,type Page,type View} from './analysis-context';
+import {actionCounts,day,memberIds,timeKey,timeWindow} from './analysis-scope';
+import {group,groupRecords,indexSnapshot,knownTotal,selectRecords,summarizeSessions} from './analysis-data';
+import {emptySnapshot,loadSnapshot} from './snapshot';
+import {Overview} from './overview';
+import './style.scss';
 
-type E={session_id:string,timestamp:string,input_tokens:number|null,cached_input_tokens:number|null,output_tokens:number|null,reasoning_output_tokens:number|null,total_tokens:number|null,cwd:string,repository:string|null,source:string,mismatch:number};
-const fmt=(n:number)=>new Intl.NumberFormat('ja-JP',{maximumFractionDigits:1,notation:n>=10000?'compact':'standard'}).format(n);
-const sum=(a:E[],k:keyof E)=>a.reduce((s,e)=>s+(typeof e[k]==='number'?Number(e[k]):0),0);
-const strictSum=(a:E[],k:keyof E)=>a.length&&a.every(e=>typeof e[k]==='number'&&Number.isFinite(e[k]))?sum(a,k):null;
-const pct=(a:number,b:number)=>b?`${(a/b*100).toFixed(1)}%`:'—';
-const quant=(a:number[],p:number)=>{if(!a.length)return 0;const s=[...a].sort((a,b)=>a-b);return s[Math.ceil(p*s.length)-1]};
-const group=<T,>(a:T[],key:(x:T)=>string)=>{const m=new Map<string,T[]>();a.forEach(x=>{const k=key(x);if(!m.has(k))m.set(k,[]);m.get(k)!.push(x)});return [...m.entries()]};
-const dayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'});
-const day=(s:string)=>dayFormat.format(new Date(s));
-const hourFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',hourCycle:'h23'});
-const hour=(s:string)=>hourFormat.format(new Date(s));
-const pages=['概要','作業効率の比較','コンテキスト','消費量分析','期間比較','セッション','データ管理','ユーザー行動','エージェント','ツール','実行時間','モデル','行動分析','作業内容'];
-const opts=(ylabel:string,stack=false)=>({theme:'g100',height:'290px',axes:{bottom:{mapsTo:'key',scaleType:'labels'},left:{mapsTo:'value',title:ylabel,stacked:stack}},legend:{alignment:'center'},toolbar:{enabled:false},color:{scale:{'キャッシュ済み':'#4589ff','非キャッシュ':'#ff832b','入力':'#4589ff','出力':'#be95ff','推論':'#33b1ff','P50':'#4589ff','P95':'#ff832b'}}});
-function Panel({title,description,observation,check,children}:{title:string,description:string,observation:string,check:string,children:React.ReactNode}){return <Tile className="panel"><h3>{title}</h3><p className="muted">{description}</p><div className="chart">{children}</div></Tile>}
-function Bar({title,description,observation,check,data,stack=false,unit='トークン',line=false,trend=false}:any){const C:any=line?LineChart:stack?StackedBarChart:SimpleBarChart;return <Panel {...{title,description,observation,check}}>{!data.length?<p>対象データがありません</p>:trend?<TrendCharts data={data} options={{height:290,axes:{left:{title:unit}}}} stack={stack}/>:new Set(data.map((d:any)=>d.key)).size===1?<table><tbody>{data.map((d:any,i:number)=><tr key={i}><td>{d.key} / {d.group}</td><td>{d.value?.toLocaleString()??"—"}</td></tr>)}</tbody></table>:<C data={data} options={opts(unit,stack)}/>}</Panel>}
-function App(){const [exploreOpen,setExploreOpen]=useState(false);const [periodInitialized,setPeriodInitialized]=useState(false);const [prompts,setPrompts]=useState<PromptFeature[]>([]);const [similarityReady,setSimilarityReady]=useState(false);const [quality,setQuality]=useState<any[]>([]);const [workFiles,setWorkFiles]=useState<WorkFile[]>([]);const [workReady,setWorkReady]=useState(false);const [inventory,setInventory]=useState<Record<string,number>>({});const [sessionCwds,setSessionCwds]=useState<Record<string,string>>({});const [actions,setActions]=useState<Action[]>([]),[behaviorIds,setBehaviorIds]=useState<string[]>([]);const [activity,setActivity]=useState<Activity[]>([]),[agents,setAgents]=useState<Agent[]>([]),[dark,setDark]=useState(false);const [all,setAll]=useState<E[]>([]),[error,setError]=useState(''),[loading,setLoading]=useState(true),[page,setPage]=useState(0),[dir,setDir]=useState(localStorage.getItem('directory')||''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[gran,setGran]=useState('日'),[sid,setSid]=useState(''),[bs,setBs]=useState(''),[be,setBe]=useState('');
-async function load(){setLoading(true);setError('');try{const SQL=await initSqlJs({locateFile:()=>wasm});const bytes=await fetch('./analytics.sqlite3',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('DBが見つかりません。make collect を実行してください。');return r.arrayBuffer()});const db=new SQL.Database(new Uint8Array(bytes));try{const r=db.exec('SELECT * FROM analysis_events ORDER BY timestamp');const rows=r.length?r[0].values.map(v=>Object.fromEntries(r[0].columns.map((c,i)=>[c,v[i]])) as E):[];const read=(q:string)=>{const r=db.exec(q);return r.length?r[0].values.map(v=>Object.fromEntries(r[0].columns.map((c,i)=>[c,v[i]]))):[]};setQuality(db.exec("SELECT name FROM sqlite_master WHERE name='quality_checks'").length?read("SELECT * FROM quality_checks"):[]);setInventory(db.exec("SELECT name FROM sqlite_master WHERE name='classification_inventory'").length?Object.fromEntries(read('SELECT * FROM classification_inventory').map(x=>[String(x.name),Number(x.count)])):{});setSessionCwds(Object.fromEntries(read('SELECT session_id,cwd FROM sessions').map(x=>[String(x.session_id),String(x.cwd)])));setActivity(read("SELECT a.*,s.cwd FROM activity a JOIN sessions s USING(session_id) ORDER BY timestamp,line_no") as Activity[]);setAgents(read("SELECT * FROM agent_meta") as Agent[]);const has=db.exec("SELECT name FROM sqlite_master WHERE name='behavior'");setActions(has.length?read("SELECT * FROM analysis_behavior ORDER BY timestamp,line_no") as Action[]:[]);const hasWork=db.exec("SELECT name FROM sqlite_master WHERE name='analysis_work_files'").length>0;setWorkReady(hasWork);const hasPrompt=db.exec("SELECT name FROM sqlite_master WHERE name='prompt_features'").length>0;setSimilarityReady(hasPrompt);setPrompts(hasPrompt?read('SELECT * FROM prompt_features') as PromptFeature[]:[]);setWorkFiles(hasWork?read("SELECT * FROM analysis_work_files ORDER BY timestamp,line_no") as WorkFile[]:[]);setBehaviorIds(has.length?read("SELECT session_id FROM behavior_meta").map(r=>String(r.session_id)):[]);setAll(rows);setStart(v=>v||(rows.length?day(new Date(Date.parse(rows.at(-1)!.timestamp)-6*86400000).toISOString()):''));setEnd(v=>v||(rows.length?day(rows.at(-1)!.timestamp):''));}finally{db.close()}}catch(e){setError(String(e))}finally{setLoading(false)}}
-useEffect(()=>{load()},[]);const base=useMemo(()=>all.filter(e=>!dir||e.cwd===dir||e.cwd.startsWith(dir+'/')),[all,dir]);
-const actionBySession=useMemo(()=>new Map(group(actions,e=>e.session_id)),[actions]);const behaviorSet=useMemo(()=>new Set(behaviorIds),[behaviorIds]);
-const activityBySession=useMemo(()=>new Map(group(activity,e=>e.session_id)),[activity]);
-const directories=useMemo(()=>['すべて',...new Set(Object.values(sessionCwds).flatMap(cwd=>{const p=cwd.split('/');return [cwd,...p.slice(3).map((_,i)=>p.slice(0,i+4).join('/'))]}))].sort(),[sessionCwds]);
-const {a,sessions,buckets,bucketKey,input,output,cached,total,values,series,peak,ranking,ranked,cacheData,selectedActivity,mainIds,firstUser,covered,additional,known,summary}=useMemo(()=>{const a=base.filter(e=>(!start||('local_day' in e?String(e.local_day):day(e.timestamp))>=start)&&(!end||('local_day' in e?String(e.local_day):day(e.timestamp))<=end));const sessions=group(a,e=>e.session_id);const buckets=group(a,e=>gran==='月'?day(e.timestamp).slice(0,7):gran==='時間'?day(e.timestamp)+' '+hour(e.timestamp)+':00':day(e.timestamp));const bucketKey=(t:string)=>gran==='月'?day(t).slice(0,7):gran==='時間'?day(t)+' '+hour(t)+':00':day(t);if(start&&end&&start<=end){let t=new Date(start+'T00:00:00+09:00'),stop=Date.parse(end+'T23:59:59+09:00');const seen=new Set(buckets.map(x=>x[0]));for(let i=0;+t<=stop&&i<100000;i++){const k=bucketKey(t.toISOString());if(!seen.has(k)){buckets.push([k,[]]);seen.add(k)}t=new Date(+t+(gran==='時間'?3600000:86400000))}buckets.sort((a,b)=>a[0].localeCompare(b[0]))}const input=sum(a,'input_tokens'),output=sum(a,'output_tokens'),cached=sum(a,'cached_input_tokens'),total=sum(a,'total_tokens');const values=(x:E[])=>x.flatMap(e=>e.input_tokens===null?[]:[e.input_tokens]);const series=(k:keyof E,label:string)=>buckets.map(([key,x])=>({key,group:label,value:x.length?x.some(e=>e[k]!=null)?sum(x,k):null:0}));const peak=(k:keyof E)=>{const b=[...buckets].sort((x,y)=>sum(y[1],k)-sum(x[1],k))[0];return b?`${b[0]} が最大（${fmt(sum(b[1],k))}）。`:'データなし'};const ranking=(g:[string,E[]][])=>g.map(([key,x])=>({key,group:'総使用量',value:sum(x,'total_tokens')})).sort((x,y)=>y.value-x.value).slice(0,15);const ranked=ranking(sessions);const cacheData=buckets.flatMap(([key,x])=>{const known=x.filter(e=>e.input_tokens!==null&&e.cached_input_tokens!==null);const i=sum(known,'input_tokens'),c=sum(known,'cached_input_tokens');return [{key,group:'キャッシュ済み',value:c},{key,group:'非キャッシュ',value:Math.max(0,i-c)}]});
-const selectedActivity=activity.filter(e=>(!dir||e.cwd===dir||e.cwd.startsWith(dir+'/'))&&(!start||('local_day' in e?String(e.local_day):day(e.timestamp))>=start)&&(!end||('local_day' in e?String(e.local_day):day(e.timestamp))<=end));const mainIds=new Set(agents.filter(m=>agentKind(m)==='メインセッション').map(m=>m.session_id));const firstUser=new Map<string,number>();for(const e of activity)if(e.kind==='user_message'&&!firstUser.has(e.session_id))firstUser.set(e.session_id,e.line_no);const observedMain=new Set(activity.filter(e=>e.kind==='user_message'&&mainIds.has(e.session_id)).map(e=>e.session_id));const covered=sessions.filter(([id])=>observedMain.has(id)).length;const additional=selectedActivity.filter(e=>e.kind==='user_message'&&mainIds.has(e.session_id)&&firstUser.get(e.session_id)!==e.line_no);const known=a.filter(e=>e.input_tokens!==null&&e.cached_input_tokens!==null);const summary=(events:E[],from=start,to=end)=>group(events,e=>e.session_id).map(([id,x])=>{const act=activityBySession.get(id)??[];const within=act.filter(e=>(!from||day(e.timestamp)>=from)&&(!to||day(e.timestamp)<=to));const users=act.filter(e=>e.kind==='user_message');const contexts=act.filter(e=>e.kind==='context');const models=[...new Set(contexts.map(e=>e.model).filter(Boolean))];return {...features((actionBySession.get(id)??[]).filter(e=>(!from||day(e.timestamp)>=from)&&(!to||day(e.timestamp)<=to)),behaviorSet.has(id)),id,events:x.length,input:strictSum(x,'input_tokens'),output:strictSum(x,'output_tokens'),total:strictSum(x,'total_tokens'),users:mainIds.has(id)&&users.length?within.filter(e=>e.kind==='user_message'&&e.line_no!==users[0].line_no).length:null,uncached:x.every(e=>e.input_tokens!=null&&e.cached_input_tokens!=null)?sum(x,'input_tokens')-sum(x,'cached_input_tokens'):null,reasoning:x.every(e=>e.reasoning_output_tokens!=null)?sum(x,'reasoning_output_tokens'):null,effort:[...new Set(contexts.map(e=>e.effort).filter(Boolean))].join(',')||'不明',tools:within.filter(e=>e.kind==='tool_call').length,model:models.length===1?models[0]:models.length?'複数':'不明'}});return {a,sessions,buckets,bucketKey,input,output,cached,total,values,series,peak,ranking,ranked,cacheData,selectedActivity,mainIds,firstUser,covered,additional,known,summary};
-},[base,activity,agents,activityBySession,actionBySession,behaviorSet,dir,start,end,gran]);
-const selectedActions=useMemo(()=>actions.filter(e=>{const cwd=sessionCwds[e.session_id];return (!dir||cwd===dir||cwd?.startsWith(dir+'/'))&&(!start||day(e.timestamp)>=start)&&(!end||day(e.timestamp)<=end)}),[actions,sessionCwds,dir,start,end]);
-const selectedWorkFiles=useMemo(()=>workFiles.filter(e=>{const cwd=sessionCwds[e.session_id];return (!dir||cwd===dir||cwd?.startsWith(dir+'/'))&&(!start||day(e.timestamp)>=start)&&(!end||day(e.timestamp)<=end)}),[workFiles,sessionCwds,dir,start,end]);
-const workTokens=useMemo(()=>Object.fromEntries(sessions.map(([id,x])=>[id,x.some(e=>e.total_tokens!=null)?sum(x,'total_tokens'):null])),[sessions]);
-const selectedBehaviorCount=useMemo(()=>new Set(selectedActions.filter(e=>behaviorSet.has(e.session_id)).map(e=>e.session_id)).size,[selectedActions,behaviorSet]);
-const currentSummary=useMemo(()=>summary(a),[summary,a]);
-// Determine the full observed work class independently of the selected date window.
-const workById=useMemo(()=>classifyWorkBySession(actions,workFiles,Object.keys(sessionCwds),behaviorSet),[actions,workFiles,sessionCwds,behaviorSet]);
-const intentById=useMemo(()=>{const initial=new Map<string,{line:number;tags:Set<string>}>();for(const a of actions){if(a.kind!=='work_intent_hint'||!a.target)continue;const old=initial.get(a.session_id);if(!old||a.line_no<old.line)initial.set(a.session_id,{line:a.line_no,tags:new Set([a.target])});else if(old.line===a.line_no)old.tags.add(a.target)}return new Map(Object.keys(sessionCwds).map(id=>{const v=initial.get(id);return [id,'intent:'+(!v?'missing':v.tags.size>1?'mixed':[...v.tags][0])]}))},[actions,sessionCwds]);
-const bucketKeys=useMemo(()=>buckets.map(([k])=>k),[buckets]);
-const bounds=useMemo(()=>{const m=new Map<string,{min:string,max:string}>(),days=new Map<string,string>();for(const list of [all,activity,actions])for(const e of list){if(!e.timestamp)continue;let d=days.get(e.timestamp);if(!d){d=day(e.timestamp);days.set(e.timestamp,d)}const v=m.get(e.session_id);if(!v)m.set(e.session_id,{min:d,max:d});else{if(d<v.min)v.min=d;if(d>v.max)v.max=d}}return m},[all,activity,actions]);
-const comparisonRows=useMemo(()=>{const byToken=new Map(sessions),byAgent=new Map(agents.map(a=>[a.session_id,a]));return currentSummary.map(r=>{const t=byToken.get(r.id)??[],b=bounds.get(r.id),ag=byAgent.get(r.id),kind=agentKind(ag);return {...r,role:kind==='子エージェント'?kind+' / '+(ag?.role??'役割不明'):kind,work:workById.get(r.id)??'uncollected',date:b?.min??'',cwd:sessionCwds[r.id]??'',total:t.every(x=>x.total_tokens!=null)?r.total:null,output:t.every(x=>x.output_tokens!=null)?r.output:null,complete:!!b&&(!start||b.min>=start)&&(!end||b.max<=end)} as SessionRecord})},[currentSummary,sessions,agents,bounds,workById,sessionCwds,start,end]);
-const sortedSummary=useMemo(()=>[...currentSummary].sort((a,b)=>(b.total??-1)-(a.total??-1)),[currentSummary]);
-const periodA=useMemo(()=>({start:bs,end:be}),[bs,be]);
-const periodB=useMemo(()=>({start,end}),[start,end]);
-useEffect(()=>{if(page===4&&!periodInitialized){const p=previousRange(periodB);if(p){setBs(p.start);setBe(p.end);setPeriodInitialized(true)}}},[page,periodInitialized,periodB]);
-const periodComparison=useMemo(()=>{
- if(page!==4||periodStatus(periodA,periodB)!=='valid')return null;
- const localDay=(e:E)=>('local_day' in e?String(e.local_day):day(e.timestamp));
- const pa=completePeriod(base,periodA,bounds,localDay),pb=completePeriod(base,periodB,bounds,localDay);
- return {rowsA:summary(pa.events,periodA.start,periodA.end),rowsB:summary(pb.events,periodB.start,periodB.end),excludedA:pa.excluded,excludedB:pb.excluded};
-},[page,base,bounds,summary,periodA,periodB]);
-const metric=(label:string,value:string|number,sub:string)=> <Tile className="metric"><span>{label}</span><b>{value}</b><small>{sub}</small></Tile>;
-const directoryField=<Autocomplete size="small" options={directories} value={dir||'すべて'} onChange={(_,v)=>{const d=v==='すべて'?'':v||'';setDir(d);localStorage.setItem('directory',d)}} renderInput={p=><TextField {...p} label="対象ディレクトリ（配下を含む）"/>}/>;
-return <Theme theme={dark?"g100":"white"} className={dark?"dark":"light"}><header><b>Codex Analytics</b><span>LOCAL / Asia・Tokyo</span><div className="header-actions"><Tooltip title={dark?"ライトモードに切り替え":"ダークモードに切り替え"}><IconButton aria-label={dark?"ライトモードに切り替え":"ダークモードに切り替え"} onClick={()=>setDark(!dark)}><HeaderIcon name={dark?"sun":"moon"}/></IconButton></Tooltip><Tooltip title="再読み込み"><IconButton aria-label="再読み込み" onClick={()=>load()}><HeaderIcon name="refresh"/></IconButton></Tooltip></div></header><aside>{[0,1,12,13,4,5,6].map(i=>{const p=pages[i];return <button key={p} className={page===i?'active':''} onClick={()=>setPage(i)}>{p}</button>})}</aside><main><div className="eyebrow">利用状況 / {pages[page]}</div><h1>{pages[page]}</h1>{page===4?<PeriodControls a={periodA} b={periodB} onA={r=>{setBs(r.start);setBe(r.end);setPeriodInitialized(true)}} onB={r=>{setStart(r.start);setEnd(r.end)}} directory={directoryField}/>:<div className={'filters'+(page===1||page===5?' compact-filters':'')}>{directoryField}<><DateField id="start" labelText="開始日" value={start} onChange={e=>setStart(e.target.value)}/><DateField id="end" labelText="終了日" value={end} onChange={e=>setEnd(e.target.value)}/>{page!==1&&page!==5&&<TextField select fullWidth size="small" id="gran" label="集計単位" value={gran} onChange={e=>setGran(e.target.value)}>{['時間','日','月'].map(x=><MenuItem key={x} value={x}>{x}</MenuItem>)}</TextField>}</></div>}{page!==4&&<p className="muted status">{a.length.toLocaleString()} 更新イベント / {sessions.length} {page===5?'セッション':'作業記録'}</p>}{error&&<InlineNotification kind="error" title="読み込みエラー" subtitle={error} hideCloseButton/>}{loading?<p>読み込み中…</p>:<>
-{page===0&&<><div className="metrics">{metric('総トークン使用量',fmt(total),total.toLocaleString()+' tokens')}{metric('メインセッション数',sessions.filter(([id])=>mainIds.has(id)).length,'種別を識別できたセッション')}{metric('追加指示 / セッション',covered?(additional.length/covered).toFixed(1):'—',`指示記録あり ${covered} / ${sessions.filter(([id])=>mainIds.has(id)).length} メイン` )}{metric('非キャッシュ入力',fmt(sum(known,'input_tokens')-sum(known,'cached_input_tokens')),'内訳判明分 / キャッシュ率 '+pct(sum(known,'cached_input_tokens'),sum(known,'input_tokens')))}</div><Bar title="利用量の推移" description="期間別の総トークン使用量（記録分）" observation={peak('total_tokens')} check="処理規模とセッション数を探索分析で比較できます。" data={series('total_tokens','総使用量')} trend/>{covered?<Bar title="ユーザーの操作量" description="識別済みメインセッションの指示記録。折れ線は初回指示と追加指示を合計した件数の推移です。" observation={`追加指示 ${additional.length} 件`} check="追加指示は訂正や手戻りに限定されません。" data={buckets.flatMap(([key])=>[{key,group:'初回指示',value:selectedActivity.filter(e=>e.kind==='user_message'&&mainIds.has(e.session_id)&&firstUser.get(e.session_id)===e.line_no&&bucketKey(e.timestamp)===key).length},{key,group:'追加指示',value:additional.filter(e=>bucketKey(e.timestamp)===key).length}])} stack unit="件" trend/>:<section className="panel"><h3>ユーザーの操作量</h3><p>明示的な user_message 記録がありません。0件とは判定できません。データ管理で取得状況を確認してください。</p></section>}<details><summary>入力・出力・キャッシュの内訳</summary><Bar title="入力トークン使用量" description="内訳判明分" observation={peak('input_tokens')} check="キャッシュ済み入力も処理量に含まれます。" data={cacheData} stack/><Bar title="出力トークン" description="推論は出力の内数" observation={peak('output_tokens')} check="生成量を示します。" data={series('output_tokens','出力')}/></details></>}
-{page===1&&<><SimilarityView rows={comparisonRows} actions={selectedActions} prompts={prompts} ready={similarityReady} onSelect={id=>{setSid(id);setPage(5)}}/><details className="panel" open={exploreOpen} onToggle={e=>setExploreOpen(e.currentTarget.open)}><summary>補足：処理規模・指標の相関／外れ値分析</summary>{exploreOpen&&<Explore rows={comparisonRows.filter(r=>r.complete)} other={[]} mode="explore" onSelect={(id:string)=>{setSid(id);setPage(5)}}/>}</details></>}
-{page===2&&<><Bar title="コンテキスト圧縮記録" description="compacted レコードの日別件数" observation={`${activity.filter(e=>e.kind==='compacted'&&(!dir||e.cwd===dir||e.cwd.startsWith(dir+'/'))&&(!start||('local_day' in e?String(e.local_day):day(e.timestamp))>=start)&&(!end||('local_day' in e?String(e.local_day):day(e.timestamp))<=end)).length} 件の圧縮記録。`} check="圧縮イベントの未記録と圧縮なしは区別できません。" data={group(activity.filter(e=>e.kind==='compacted'&&(!dir||e.cwd===dir||e.cwd.startsWith(dir+'/'))&&(!start||('local_day' in e?String(e.local_day):day(e.timestamp))>=start)&&(!end||('local_day' in e?String(e.local_day):day(e.timestamp))<=end)),e=>day(e.timestamp)).map(([key,x])=>({key,group:'圧縮',value:x.length}))} unit="件"/><div className="metrics">{metric('入力 P50',fmt(quant(values(a),.5)),'イベント単位')}{metric('入力 P95',fmt(quant(values(a),.95)),'イベント単位')}{metric('100K以上',pct(values(a).filter(x=>x>=100000).length,values(a).length),'入力が判明したイベント')}{metric('キャッシュ割合',pct(sum(a.filter(e=>e.input_tokens!==null&&e.cached_input_tokens!==null),'cached_input_tokens'),sum(a.filter(e=>e.input_tokens!==null&&e.cached_input_tokens!==null),'input_tokens')),'内訳判明分')}</div><Bar title="入力規模の推移" description="期間ごとの入力分布の中央値・95パーセンタイル" observation={`全期間 P50 ${fmt(quant(values(a),.5))} / P95 ${fmt(quant(values(a),.95))}。`} check="P95の上昇は大規模入力の増加を示す可能性があります。" data={buckets.filter(([,x])=>values(x).length).flatMap(([key,x])=>[{key,group:'P50',value:quant(values(x),.5)},{key,group:'P95',value:quant(values(x),.95)}])} line/><Bar title="キャッシュ利用割合" description="入力の内訳が判明したイベントを期間ごとに集計" observation={`記録されたキャッシュ入力 ${fmt(cached)}。`} check="割合と非キャッシュ入力の絶対量を併せて確認します。" data={group(cacheData,x=>x.key).flatMap(([,x])=>{const t=x.reduce((s,e)=>s+e.value,0);return t?x.map(e=>({...e,value:e.value/t*100})):[]})} stack unit="%"/><Bar title="入力規模の分布" description="イベント単位の入力トークン数" observation={`100K以上は ${values(a).filter(x=>x>=100000).length} 件。`} check="コンテキスト長の厳密な測定値ではありません。" data={[[0,25000],[25000,50000],[50000,100000],[100000,200000],[200000,Infinity]].map(([l,h])=>({key:`${l/1000}–${h===Infinity?'∞':h/1000}K`,group:'件数',value:values(a).filter(v=>v>=l&&v<h).length}))} unit="件"/></>}
-{page===3&&<><Bar title="高消費セッション" description="総使用量上位15件" observation={ranked.length?`最大 ${fmt(ranked[0].value)}。`:'データなし'} check="タスク規模や実行回数の違いを考慮してください。" data={ranked.map(x=>({...x,key:x.key.slice(0,12)}))}/><Bar title="リポジトリ別使用量" description="セッション開始時のリポジトリ情報で集計" observation={`${group(a,e=>e.repository||'不明').length} グループ。`} check="セッション中の作業先変更は反映されません。" data={ranking(group(a,e=>e.repository||'不明'))}/><Bar title="ディレクトリ別使用量" description="開始時の作業ディレクトリ別上位15件" observation={`${group(a,e=>e.cwd).length} ディレクトリ。`} check="対象範囲の違いに注意してください。" data={ranking(group(a,e=>e.cwd))}/></>}
-{page===4&&periodComparison&&<Explore mode="compare" rows={periodComparison.rowsA} other={periodComparison.rowsB} periods={{a:periodA,b:periodB,excludedA:periodComparison.excludedA,excludedB:periodComparison.excludedB}}/>}
-{page===5&&<><section className="panel"><h3>セッション検索</h3><Autocomplete options={sortedSummary} value={currentSummary.find(r=>r.id===sid)||null} isOptionEqualToValue={(a,b)=>a.id===b.id} getOptionLabel={r=>`${r.id.slice(0,12)} / ${r.model} / ${r.total?.toLocaleString()??'—'} tokens`} onChange={(_,r)=>setSid(r?.id||'')} slotProps={{listbox:{style:{maxHeight:320}}}} renderInput={p=><TextField {...p} label="ID・モデル・使用量で検索"/>}/></section>{sid&&(()=>{const r=comparisonRows.find(x=>x.id===sid);return r?<SessionSummary key={r.id} row={r} rows={comparisonRows} actions={selectedActions} prompts={prompts}/>:<section className="panel">選択期間内に対象のセッションがありません。</section>})()}{sid&&comparisonRows.some(r=>r.id===sid)&&<Bar title="セッション内の入力推移" description="更新イベント順の入力トークン" observation={`選択期間内 ${a.filter(e=>e.session_id===sid).length} 件。`} check="イベントの間隔は均等ではありません。" data={a.filter(e=>e.session_id===sid).flatMap((e,i)=>e.input_tokens===null?[]:[{key:String(i+1),group:'入力',value:e.input_tokens}])} line/>}</>}
-{page>=7&&page<12&&<ActivityView page={page} events={activity.filter(e=>(!dir||e.cwd===dir||e.cwd.startsWith(dir+"/"))&&(!start||('local_day' in e?String(e.local_day):day(e.timestamp))>=start)&&(!end||('local_day' in e?String(e.local_day):day(e.timestamp))<=end))} agents={agents} tokens={a} allEvents={activity}/>}
-{page===13&&<><WorkCharts rows={comparisonRows} tokens={a} actions={selectedActions} workById={workById} bucket={bucketKey} bucketKeys={bucketKeys} intentById={intentById}/><WorkView actions={selectedActions} files={selectedWorkFiles} agents={agents} tokens={workTokens} covered={behaviorSet} ready={workReady}/></>}
-{page===12&&<Behavior totals={Object.fromEntries(sessions.map(([id,x])=>[id,sum(x,'total_tokens')]))} actions={selectedActions} agents={agents} covered={selectedBehaviorCount}/>}
-{page===6&&<section className="panel"><h3>収集時の品質検証（収集範囲）</h3>{inventory.initial_human_prompt_sessions!=null&&<p>初回人間指示の記録：{inventory.initial_human_prompt_sessions.toLocaleString()} セッション ／ 特徴量あり：{(inventory.nonempty_prompt_sessions??0).toLocaleString()} セッション（全DB、精度は実ログの手動ラベルで評価）</p>}{inventory.canonical_structured_events!=null&&<p>構造化イベント集計対象：{inventory.canonical_structured_events.toLocaleString()} 件 ／ 重複コピー除外：{(inventory.duplicate_structured_copies??0).toLocaleString()} 件（全DB）</p>}{quality.length?<table><thead><tr><th>検証</th><th>期待値</th><th>実測値</th><th>状態</th></tr></thead><tbody>{quality.map(q=><tr key={q.name}><td>{q.name}</td><td>{q.expected}</td><td>{q.actual}</td><td>{q.status}</td></tr>)}</tbody></table>:<p>未検証</p>}</section>}{page===6&&<Behavior diagnosticsOnly totals={{}} actions={selectedActions} agents={agents} covered={selectedBehaviorCount}/>}{page===6&&<section className="panel"><h3>指示記録の取得状況</h3><p className="muted">構造化 UserMessage：{selectedActions.filter(e=>e.kind==='observed_event'&&e.target==='UserMessage').length.toLocaleString()} 件。転送内容も含み得るため、人間の指示件数とは別に扱います。</p><p>明示的な人間の指示記録: {selectedActivity.filter(e=>e.kind==='user_message').length.toLocaleString()} 件 / user role の代替記録: {selectedActivity.filter(e=>e.kind==='user_message_fallback').length.toLocaleString()} 件（人間の指示と断定せず集計対象外） / 子への指示転送候補: {selectedActivity.filter(e=>e.kind==='user_message_child').length.toLocaleString()} 件</p></section>}{page===6&&<Tile className="panel"><h3>データ品質</h3><table><thead><tr><th>指標</th><th>件数</th></tr></thead><tbody>{[['入力欠損',a.filter(e=>e.input_tokens===null).length],['キャッシュ欠損',a.filter(e=>e.cached_input_tokens===null).length],['推論欠損',a.filter(e=>e.reasoning_output_tokens===null).length],['累積差分と直近値の不一致',a.filter(e=>e.mismatch).length],['リセット検出',a.filter(e=>e.source==='reset/last').length]].map(([k,v])=><tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table><p>欠損はゼロとは区別します。合計は記録された値のみです。</p></Tile>}
-</>}</main></Theme>}
+const sourceLabels:Record<string,string>={'codex':'Codex','claude-code':'Claude Code'};
+const pageKeys=Object.keys(pages) as Page[];
+const emptyRange={start:'',end:''};
+const noSessions:ReturnType<typeof summarizeSessions>=[];
+const noActivitySessions:ReturnType<typeof activitySessions>=[];
+const number=(value:number)=>value.toLocaleString('ja-JP');
+
+const HeaderIcon=({name}: {name:'sun'|'moon'|'refresh'})=><SvgIcon fontSize="small">{name==='sun'?<><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" strokeWidth="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></>:name==='moon'?<path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z"/>:<path d="M17.65 6.35A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.76-4.24L13 11h9V2z"/>}</SvgIcon>;
+
+function App(){
+ const [navigation,setNavigation]=useState(()=>initialNavigation(localStorage.getItem('directory')??''));
+ const {view,trail}=navigation;
+ const {page,source,model,directory,range,granularity,bucket,work,behavior,periodCohort,session}=view;
+ const {purpose='',activityComparePurpose='',activityPhase,activityLine,activitySignal}=view;
+ const change=(patch:Partial<View>)=>setNavigation(current=>({...current,view:{...current.view,...patch}}));
+ const choosePurpose=(purpose:string)=>change({purpose,activityPhase:undefined,activitySignal:undefined});
+ const [legacyWorkOpen,setLegacyWorkOpen]=useState(false);
+ const [snapshot,setSnapshot]=useState(emptySnapshot);
+ const [dark,setDark]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState('');
+ const initialized=useRef(false),heading=useRef<HTMLHeadingElement>(null),scrollTrail=useRef<number[]>([]),nextScroll=useRef<number>();
+ const theme=useMemo(()=>createTheme({palette:{mode:dark?'dark':'light',primary:{main:dark?'#aecbfa':'#1a73e8'}},shape:{borderRadius:12},typography:{fontFamily:'Roboto, Noto Sans JP, system-ui, sans-serif',fontSize:14,button:{textTransform:'none'}}}),[dark]);
+ const load=useCallback(async()=>{
+  setLoading(true);setError('');
+  try{
+   const data=await loadSnapshot();
+   setSnapshot(data);
+   if(!initialized.current){
+    const latest=data.tokens.at(-1)?.timestamp??[data.activity.at(-1)?.timestamp??'',data.actions.at(-1)?.timestamp??''].sort().at(-1);
+    if(latest){
+     initialized.current=true;
+     const range={start:day(new Date(Date.parse(latest)-6*86400000).toISOString()),end:day(latest)};
+     setNavigation(current=>({...current,view:{...current.view,range}}));
+    }
+   }
+  }catch(error){setError(String(error))}
+  finally{setLoading(false)}
+ },[]);
+ useEffect(()=>{load()},[load]);
+ useEffect(()=>{
+  if(nextScroll.current===undefined)return;
+  heading.current?.focus({preventScroll:true});
+  window.scrollTo(0,nextScroll.current);
+  nextScroll.current=undefined;
+ },[page]);
+
+ function follow(target:Drill){
+  scrollTrail.current.push(window.scrollY);nextScroll.current=0;
+  setNavigation(current=>drill(current,target));
+ }
+ function back(){
+  nextScroll.current=scrollTrail.current.pop()??0;
+  setNavigation(goBack);
+ }
+ function jump(target:Page){
+  if(target===page)return;
+  scrollTrail.current=[];nextScroll.current=0;
+  setNavigation(current=>openPage(current,target));
+ }
+
+ const index=useMemo(()=>indexSnapshot(snapshot),[snapshot]);
+ const activityIndex=useMemo(()=>indexActivity(snapshot),[snapshot]);
+ const options=useMemo(()=>{
+  const directories=new Set<string>();
+  for(const path of Object.values(snapshot.cwds)){
+   if(!path)continue;
+   directories.add(path);
+   const parts=path.split('/');
+   for(let count=4;count<parts.length;count++)directories.add(parts.slice(0,count).join('/'));
+  }
+  return {directories:[...directories].sort(),sources:[...new Set(index.ids.map(id=>snapshot.sources[id]??'codex'))].sort(),models:[...new Set(index.model.values())].sort()};
+ },[snapshot,index]);
+ const members=useMemo(()=>memberIds(index.ids,{directory,source,model,work,periodCohort},snapshot.sources,snapshot.cwds,index.model,index.work,index.intent),[index,snapshot,directory,source,model,work,periodCohort]);
+ const activeWindow=useMemo(()=>timeWindow(range,bucket?.value),[range,bucket]);
+ const records=useMemo(()=>selectRecords(snapshot,members,activeWindow),[snapshot,members,activeWindow]);
+ const grouped=useMemo(()=>groupRecords(records),[records]);
+ const usageRows=useMemo(()=>summarizeSessions(grouped,grouped.tokens.keys(),snapshot,index,activeWindow),[grouped,snapshot,index,activeWindow]);
+ const eligibleRows=useMemo(()=>usageRows.filter(row=>row.complete),[usageRows]);
+ const observedSessions=useMemo(()=>new Set([...grouped.tokens.keys(),...grouped.activity.keys(),...grouped.actions.keys(),...records.files.map(row=>row.session_id)]),[grouped,records.files]);
+ const agents=useMemo(()=>snapshot.agents.filter(row=>members.has(row.session_id)),[snapshot,members]);
+ const prompts=useMemo(()=>snapshot.prompts.filter(row=>members.has(row.session_id)),[snapshot,members]);
+ const covered=useMemo(()=>[...grouped.actions.keys()].filter(id=>index.behavior.has(id)).length,[grouped,index]);
+ const workTokens=useMemo(()=>Object.fromEntries([...grouped.tokens].map(([id,rows])=>[id,knownTotal(rows,'total_tokens')])),[grouped.tokens]);
+ const behaviorTotals=useMemo(()=>Object.fromEntries(Object.entries(workTokens).flatMap(([id,total])=>total===null?[]:[[id,total]])),[workTokens]);
+
+ const bucketKey=useCallback((timestamp:string)=>timeKey(timestamp,granularity),[granularity]);
+ const timeline=page==='overview'||(page==='work'&&legacyWorkOpen);
+ const buckets=useMemo(()=>{
+  if(!timeline)return new Map<string,typeof records.tokens>();
+  const result=group(records.tokens,row=>bucketKey(row.timestamp));
+  const step=granularity==='時間'?3600000:86400000;
+  for(let cursor=activeWindow.start,i=0;Number.isFinite(cursor)&&Number.isFinite(activeWindow.end)&&cursor<activeWindow.end&&i<100000;cursor+=step,i++){
+   const key=bucketKey(new Date(cursor).toISOString());
+   if(!result.has(key))result.set(key,[]);
+  }
+  return new Map([...result].sort(([a],[b])=>a.localeCompare(b)));
+ },[timeline,records.tokens,bucketKey,activeWindow,granularity]);
+ const bucketKeys=useMemo(()=>[...buckets.keys()],[buckets]);
+
+ const sessionPage=page==='session';
+ const counts=useMemo(()=>behavior?actionCounts(records.actions,behavior.value):null,[behavior,records.actions]);
+ const sessions=useMemo(()=>{
+  if(!sessionPage)return noSessions;
+  const extra=[...observedSessions].filter(id=>!grouped.tokens.has(id));
+  return [...usageRows,...summarizeSessions(grouped,extra,snapshot,index,activeWindow)]
+   .filter(row=>!counts||counts.has(row.id))
+   .sort((a,b)=>(counts?.get(b.id)??0)-(counts?.get(a.id)??0)||(b.total??-1)-(a.total??-1)||a.id.localeCompare(b.id));
+ },[sessionPage,observedSessions,grouped,usageRows,snapshot,index,activeWindow,counts]);
+ const currentSession=sessions.find(row=>row.id===session);
+ const sessionTokens=useMemo(()=>session?grouped.tokens.get(session)??[]:[],[grouped.tokens,session]);
+ const showInput=useMemo(()=>sessionTokens.flatMap((row,i)=>row.input_tokens===null?[]:[{key:String(i+1),group:'入力',value:row.input_tokens}]),[sessionTokens]);
+
+ const periodA=useMemo(()=>view.baseline??previousRange(range)??emptyRange,[view.baseline,range]);
+ const periodPage=page==='period';
+ const comparison=useMemo(()=>{
+  if(!periodPage||periodStatus(periodA,range)!=='valid')return null;
+  const baselineWindow=timeWindow(periodA);
+  const baseline=groupRecords(selectRecords(snapshot,members,baselineWindow));
+  const summaries=summarizeSessions(baseline,baseline.tokens.keys(),snapshot,index,baselineWindow);
+  const rowsA=summaries.filter(row=>row.complete);
+  return {rowsA,rowsB:eligibleRows,excludedA:summaries.length-rowsA.length,excludedB:usageRows.length-eligibleRows.length};
+ },[periodPage,periodA,range,snapshot,members,index,usageRows,eligibleRows]);
+ const processMembers=useMemo(()=>periodCohort?memberIds(index.ids,{directory,source,model,work},snapshot.sources,snapshot.cwds,index.model,index.work,index.intent):members,
+  [periodCohort,index,directory,source,model,work,snapshot,members]);
+ const relatedActivity=useMemo(()=>page==='work'?activitySessions(activityIndex,
+  periodCohort?.value.contextIds?[...processMembers].filter(id=>periodCohort.value.contextIds!.has(id)):processMembers,activeWindow):noActivitySessions,
+  [page,activityIndex,processMembers,periodCohort,activeWindow]);
+ const workActivity=useMemo(()=>periodCohort?relatedActivity.filter(row=>members.has(row.id)):relatedActivity,
+  [relatedActivity,members,periodCohort]);
+ const selectedActivity=useMemo(()=>purpose?workActivity.filter(row=>index.processPurposes.get(row.id)?.includes(purpose)):workActivity,
+  [purpose,index,workActivity]);
+ const sessionActivity=useMemo(()=>sessionPage&&session?activitySessions(activityIndex,[session],activeWindow)[0]:undefined,
+  [sessionPage,session,activityIndex,activeWindow]);
+ const processIds=useMemo(()=>new Set(snapshot.processIds),[snapshot.processIds]);
+ const activityComparison=useMemo(()=>{
+  if(!comparison)return null;
+  const scope=(window:typeof activeWindow)=>{
+   const complete=[...members].filter(id=>{
+    const bounds=index.bounds.get(id);
+    return bounds&&bounds.start>=window.start&&bounds.end<window.end&&
+     (!view.periodOptions.effort||index.effort.get(id)===view.periodOptions.effort);
+   });
+   return activitySessions(activityIndex,complete,window);
+  };
+  const a=scope(timeWindow(periodA)),b=scope(activeWindow);
+  const matching=(sessions:typeof a)=>purpose?sessions.filter(row=>index.processPurposes.get(row.id)?.includes(purpose)):sessions;
+  return {a:matching(a),b:matching(b),relatedA:overlapSignals(a,agents),relatedB:overlapSignals(b,agents),
+   contextA:new Set(a.map(row=>row.id)),contextB:new Set(b.map(row=>row.id))};
+ },[comparison,activityIndex,index,purpose,view.periodOptions.effort,periodA,activeWindow,members,agents]);
+ const previous=trail.at(-1);
+ const showEmptyChoice={select:{displayEmpty:true},inputLabel:{shrink:true}};
+ const sourceVisible=options.sources.length>1||!!source;
+ const granularityVisible=timeline;
+ const inherited=[
+  bucket&&{from:bucket.from,label:`区間 ${bucket.value.key}（JST）`,clear:()=>change({bucket:undefined})},
+  work&&{from:work.from,label:`${work.value.startsWith('intent:')?'初回指示の目的候補':'作業分類'} ${workName(work.value)}`,clear:()=>change({work:undefined})},
+  periodCohort&&{from:periodCohort.from,label:`${periodCohort.value.label} · 比較時 ${number(periodCohort.value.ids.size)} 件`,clear:()=>change({periodCohort:undefined})},
+  behavior&&{from:behavior.from,label:`操作 ${behaviorNames[behavior.value]??behavior.value}`,clear:()=>change({behavior:undefined})},
+ ];
+ return <ThemeProvider theme={theme}><CssBaseline/><div className={dark?'dark':'light'}>
+  <header><b>Codex Analytics</b><span>LOCAL / Asia・Tokyo</span><div className="header-actions">
+   <Tooltip title={dark?'ライトモードに切り替え':'ダークモードに切り替え'}><IconButton aria-label={dark?'ライトモードに切り替え':'ダークモードに切り替え'} onClick={()=>setDark(!dark)}><HeaderIcon name={dark?'sun':'moon'}/></IconButton></Tooltip>
+   <Tooltip title="再読み込み"><span><IconButton aria-label="再読み込み" disabled={loading} onClick={load}><HeaderIcon name="refresh"/></IconButton></span></Tooltip>
+  </div></header>
+  <aside aria-label="分析画面">{pageKeys.map(key=><button key={key} aria-current={page===key?'page':undefined} className={page===key?'active':''} onClick={()=>jump(key)}>{pages[key]}</button>)}</aside>
+  <main>
+   {previous&&<Button className="analysis-back" size="small" onClick={back}>← {pages[previous.page]}に戻る</Button>}
+   <h1 ref={heading} tabIndex={-1}>{pages[page]}</h1>
+   <div className={'filters analysis-base-filters'+(sourceVisible?' has-source':'')}>
+    <Autocomplete size="small" options={options.directories.includes(directory)||!directory?options.directories:[directory,...options.directories]} value={directory||null}
+     onChange={(_,value)=>{const directory=value??'';change({directory});if(!trail.length)localStorage.setItem('directory',directory)}}
+     renderInput={props=><TextField {...props} label="対象ディレクトリ（配下を含む）" placeholder="すべて"/>}/>
+    {sourceVisible&&<TextField select fullWidth size="small" id="agent-source" label="収集元エージェント" slotProps={showEmptyChoice} value={source} onChange={e=>change({source:e.target.value})}>
+     <MenuItem value="">すべて</MenuItem>{source&&!options.sources.includes(source)&&<MenuItem value={source}>{sourceLabels[source]??source}（対象なし）</MenuItem>}
+     {options.sources.map(id=><MenuItem key={id} value={id}>{sourceLabels[id]??id}</MenuItem>)}
+    </TextField>}
+    <TextField select fullWidth size="small" id="session-model" label="セッションのモデル" slotProps={showEmptyChoice} value={model} onChange={e=>change({model:e.target.value})}>
+     <MenuItem value="">すべて</MenuItem>{model&&!options.models.includes(model)&&<MenuItem value={model}>{model}（対象なし）</MenuItem>}
+     {options.models.map(id=><MenuItem key={id} value={id}>{id}</MenuItem>)}
+    </TextField>
+   </div>
+   {periodPage?<PeriodControls a={periodA} b={range} onA={baseline=>change({baseline})} onB={range=>change({range})}/>:
+    <div className="filters analysis-date-filters">
+     <DateField id="start" labelText="開始日" value={range.start} onChange={e=>change({range:{...range,start:e.target.value}})}/>
+     <DateField id="end" labelText="終了日" value={range.end} onChange={e=>change({range:{...range,end:e.target.value}})}/>
+     {granularityVisible&&<TextField select fullWidth size="small" id="gran" label="集計単位" value={granularity} onChange={e=>change({granularity:e.target.value as View['granularity'],overviewChoice:''})}>
+      {['時間','日','月'].map(unit=><MenuItem key={unit} value={unit}>{unit}</MenuItem>)}
+     </TextField>}
+    </div>}
+   {inherited.some(Boolean)&&<div className="analysis-scope" aria-label="引き継いだ分析条件">
+    {inherited.map(condition=>condition&&<Chip key={condition.label} size="small" variant="outlined" label={`${condition.label} ／ ${pages[condition.from]}から`}
+     aria-label={`${condition.label}（${pages[condition.from]}から）を解除`} onDelete={condition.clear}/>)}
+    {periodCohort&&page==='work'&&<Button size="small" onClick={()=>follow({page:'behavior'})}>同じ比較対象の行動を調べる</Button>}
+   </div>}
+   {error&&<Alert severity="error">読み込みエラー　{error}</Alert>}
+   {loading?<p role="status">読み込み中…</p>:<>
+    {!periodPage&&<p className="muted status" role="status">{sessionPage?`対象セッション ${number(sessions.length)} 件`:`使用量記録 ${number(records.tokens.length)} 件 · 観測セッション ${number(observedSessions.size)} 件`}</p>}
+    {page==='overview'&&<Overview records={records} index={index} buckets={buckets} bucketKey={bucketKey} unit={granularity} choice={view.overviewChoice} onChoice={overviewChoice=>change({overviewChoice})} onDrill={(page,bucket)=>follow({page,bucket})}/>}
+    {page==='work'&&<>
+     <ActivityCosts sessions={selectedActivity} all={relatedActivity} comparisonScope={workActivity} agents={snapshot.agents}
+      purposes={index.processPurposes} purpose={purpose} comparePurpose={activityComparePurpose}
+      phase={activityPhase} signal={activitySignal} ready={selectedActivity.every(row=>processIds.has(row.id))}
+      onPurpose={choosePurpose} onPhase={activityPhase=>change({activityPhase})} onSignal={activitySignal=>change({activitySignal})}
+      onComparePurpose={activityComparePurpose=>change({activityComparePurpose})}
+      onSession={(session,activityPhase,activityLine)=>follow({page:'session',session,activityPhase,activityLine})}/>
+     <details className="panel" open={legacyWorkOpen} onToggle={event=>setLegacyWorkOpen(event.currentTarget.open)}>
+      <summary>補足 · 参照・検証の繰り返しと従来のセッション分析</summary>
+      {legacyWorkOpen&&<>
+       <p className="muted">共通条件で集計した作業記録とセッション全体の使用量を表示します。</p>
+       <WorkView actions={records.actions} files={records.files} agents={agents} tokens={workTokens} covered={index.behavior} ready={snapshot.workReady}/>
+       <WorkCharts rows={usageRows} tokens={records.tokens} actions={records.actions} workById={index.work} bucket={bucketKey} bucketKeys={bucketKeys}
+        intentById={index.intent} grouping={view.workGrouping} onGrouping={workGrouping=>change({workGrouping,workChoice:''})} choice={view.workChoice} onChoice={workChoice=>change({workChoice})} onDrill={(page,work)=>follow({page,work})}/>
+      </>}
+     </details>
+    </>}
+    {page==='behavior'&&<Behavior totals={behaviorTotals} actions={records.actions} agents={agents} covered={covered} onSelectKind={behavior=>follow({page:'session',behavior})}/>}
+    {page==='efficiency'&&<>
+     <SimilarityView rows={usageRows} actions={records.actions} prompts={prompts} ready={snapshot.similarityReady}
+      options={work?{...view.cohortOptions,category:''}:view.cohortOptions} onOptions={cohortOptions=>change({cohortOptions})} scoped={!!work} onSelect={session=>follow({page:'session',session})}/>
+     <details className="panel" open={view.exploreOpen} onToggle={e=>{if(e.currentTarget.open!==view.exploreOpen)change({exploreOpen:e.currentTarget.open})}}>
+      <summary>補足：処理規模・指標の相関／外れ値分析</summary>
+      {view.exploreOpen&&<Explore rows={eligibleRows} other={noSessions} mode="explore" options={view.explore} onOptions={explore=>change({explore})} onSelect={session=>follow({page:'session',session})}/>}
+     </details>
+    </>}
+    {periodPage&&comparison&&<Explore mode="compare" rows={comparison.rowsA} other={comparison.rowsB} options={view.periodOptions} onOptions={periodOptions=>change({periodOptions})}
+     periods={{a:periodA,b:range,excludedA:comparison.excludedA,excludedB:comparison.excludedB}} onCohort={periodCohort=>follow({page:'work',periodCohort})}/>}
+    {periodPage&&activityComparison&&<ActivityPeriod {...activityComparison} purpose={purpose} onPurpose={choosePurpose}
+     onCohort={(side,phase,ids)=>follow({page:'work',activityPhase:phase,periodCohort:{
+      ids,label:`期間 ${side} · ${activityNames[phase]??phase}`,range:side==='A'?periodA:range,
+     }})} onSignal={(side,activitySignal,ids)=>follow({page:'work',activitySignal,periodCohort:{
+      ids,contextIds:side==='A'?activityComparison.contextA:activityComparison.contextB,
+      label:`期間 ${side} · ${signalDetails[activitySignal].name}`,range:side==='A'?periodA:range,
+     }})}/>}
+    {sessionPage&&<>
+     <section className="panel"><h3>セッション検索</h3><Autocomplete options={sessions} value={currentSession??null} isOptionEqualToValue={(a,b)=>a.id===b.id}
+      getOptionLabel={row=>`${row.id} / ${row.model} / ${row.total===null?'使用量不明':`${number(row.total)} tokens`}${counts?` / ${number(counts.get(row.id)??0)} 件`:''}`}
+      onChange={(_,row)=>change({session:row?.id,activityPhase:undefined,activityLine:undefined})} noOptionsText="条件に該当するセッションがありません"
+      filterOptions={(rows,{inputValue})=>{const term=inputValue.trim().toLowerCase();return rows.filter(row=>`${row.id} ${row.model} ${row.total??''} ${row.total===null?'':number(row.total)}`.toLowerCase().includes(term)).slice(0,100)}}
+      slotProps={{listbox:{style:{maxHeight:320}}}} renderInput={props=><TextField {...props} label="ID・モデル・使用量で検索"/>}/>
+      {counts&&<p className="muted">選んだ操作の記録件数順です。詳細には選択期間内の操作全体を表示します。</p>}
+      {session&&!currentSession&&<p role="status">選択条件に対象セッションがありません。</p>}
+     </section>
+     {currentSession&&<SessionSummary key={currentSession.id} row={currentSession} rows={usageRows} actions={records.actions} prompts={prompts}/>}
+     {currentSession&&<ActivityTimeline key={currentSession.id} session={sessionActivity} purposes={index.purposes.get(currentSession.id)??[]}
+      delegatedPurpose={index.processPurposeOwners.get(currentSession.id)!==currentSession.id?index.processPurposes.get(currentSession.id):undefined}
+      phase={activityPhase} line={activityLine} reference={activityLine===undefined?undefined:activityIndex.get(currentSession.id)?.observations.find(row=>row.line===activityLine)}
+      onPhase={activityPhase=>change({activityPhase,activityLine:undefined})}/>}
+     {currentSession&&<section className="panel"><h3>セッション内の入力推移</h3><p className="muted">更新イベント順の入力トークン。イベント間隔は均等ではありません。</p>
+      {showInput.length?<LineChart data={showInput} options={{height:290,axes:{left:{title:'トークン'}}}}/>:<p>選択範囲に入力トークンの記録がありません。</p>}
+     </section>}
+    </>}
+    {page==='quality'&&<>
+     <section className="panel"><h3>収集時の品質検証（収集範囲）</h3>
+      {snapshot.inventory.initial_human_prompt_sessions!=null&&<p>初回人間指示の記録：{number(snapshot.inventory.initial_human_prompt_sessions)} セッション ／ 特徴量あり：{number(snapshot.inventory.nonempty_prompt_sessions??0)} セッション（全DB、精度は実ログの手動ラベルで評価）</p>}
+      {snapshot.inventory.canonical_structured_events!=null&&<p>構造化イベント集計対象：{number(snapshot.inventory.canonical_structured_events)} 件 ／ 重複コピー除外：{number(snapshot.inventory.duplicate_structured_copies??0)} 件（全DB）</p>}
+      {snapshot.quality.length?<div className="work-table-scroll"><table><thead><tr><th>検証</th><th>期待値</th><th>実測値</th><th>状態</th></tr></thead><tbody>{snapshot.quality.map(row=><tr key={String(row.name)}><td>{row.name}</td><td>{row.expected}</td><td>{row.actual}</td><td>{row.status}</td></tr>)}</tbody></table></div>:<p>未検証</p>}
+     </section>
+     <Behavior diagnosticsOnly totals={{}} actions={records.actions} agents={agents} covered={covered}/>
+     <section className="panel"><h3>指示記録の取得状況</h3>
+      <p className="muted">構造化 UserMessage：{number(records.actions.filter(row=>row.kind==='observed_event'&&row.target==='UserMessage').length)} 件。転送内容も含み得るため、人間の指示件数とは別に扱います。</p>
+      <p>明示的な人間の指示記録：{number(records.activity.filter(row=>row.kind==='user_message').length)} 件 ／ user role の代替記録：{number(records.activity.filter(row=>row.kind==='user_message_fallback').length)} 件 ／ 子への指示転送候補：{number(records.activity.filter(row=>row.kind==='user_message_child').length)} 件</p>
+     </section>
+     <section className="panel"><h3>データ品質</h3><table><thead><tr><th>指標</th><th>件数</th></tr></thead><tbody>{[
+      ['入力欠損',records.tokens.filter(row=>row.input_tokens===null).length],['キャッシュ欠損',records.tokens.filter(row=>row.cached_input_tokens===null).length],
+      ['推論欠損',records.tokens.filter(row=>row.reasoning_output_tokens===null).length],['累積差分と直近値の不一致',records.tokens.filter(row=>row.mismatch).length],
+      ['リセット検出',records.tokens.filter(row=>row.source==='reset/last').length],
+     ].map(([label,value])=><tr key={label}><td>{label}</td><td>{value}</td></tr>)}</tbody></table><p>欠損はゼロと区別します。合計は記録された値のみです。</p></section>
+    </>}
+   </>}
+  </main>
+ </div></ThemeProvider>;
+}
+
 createRoot(document.getElementById('root')!).render(<App/>);

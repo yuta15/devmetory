@@ -14,7 +14,7 @@ export function chartOptions(data:any[],options:any,kind='bar',stack=false,dark=
   if(!m.has(d.key))m.set(d.key,d.value);
  }
  const barsOrLines=groups.map(g=>({
-   name:g,type:kind,stack:stack?'total':undefined,barMaxWidth:40,
+   name:g,type:kind,stack:stack?'total':undefined,barMaxWidth:40,cursor:options?.interactive?'pointer':'default',
    ...(kind==='line'?{showSymbol:keys.length<=40,symbolSize:6,connectNulls:false,lineStyle:{width:2}}:{}),
    data:scatter?data.filter(d=>d.group===g).map(d=>[d.key,d.value]):keys.map(k=>indexed.get(g)?.get(k)??null),
  }));
@@ -29,7 +29,7 @@ export function chartOptions(data:any[],options:any,kind='bar',stack=false,dark=
   const stroke=dark?'#e4e9f2':'#26364c';
   series.push({
    name:stack?'合計の推移':'使用量の推移',
-   type:'line',data:totals,z:10,connectNulls:false,smooth:false,
+   type:'line',data:totals,z:10,connectNulls:false,smooth:false,cursor:options?.interactive?'pointer':'default',
    symbol:'circle',showSymbol:keys.length<=40,symbolSize:6,
    lineStyle:{color:stroke,width:2.5},itemStyle:{color:stroke,borderColor:dark?'#1e1f20':'#fff',borderWidth:1},
   });
@@ -51,7 +51,7 @@ export function chartOptions(data:any[],options:any,kind='bar',stack=false,dark=
    nameLocation:'middle',nameGap:32,name:options?.axes?.bottom?.title,
   },
   yAxis:horizontal?{
-   type:'category',data:keys,inverse:true,axisLabel:{color,interval:0,width:210,overflow:'truncate'},
+   type:'category',data:keys,inverse:true,axisLabel:{color,interval:0,width:options?.categoryLabelWidth??210,overflow:'truncate'},
   }:{
    type:'value',name:options?.axes?.left?.title,nameGap:12,min:options?.yMin,max:options?.yMax,
    minInterval:options?.axes?.left?.title==='件'?1:undefined,
@@ -62,17 +62,29 @@ export function chartOptions(data:any[],options:any,kind='bar',stack=false,dark=
  };
 }
 
-export function Chart({data,options,kind='bar',stack=false}:any){
+export function Chart({data,options,kind='bar',stack=false,onPoint}:any){
  const ref=useRef<HTMLDivElement>(null);
  useEffect(()=>{
   if(!ref.current)return;
   const el=ref.current;
   const c=echarts.init(el);
-  c.setOption(chartOptions(data,options,kind,stack,!!el.closest('.dark')));
-  const ro=new ResizeObserver(()=>c.resize());
+  const labelWidth=()=>Math.max(56,Math.min(210,Math.floor(el.clientWidth*.42)));
+  let categoryLabelWidth=labelWidth();
+  c.setOption(chartOptions(data,{...options,interactive:!!onPoint,categoryLabelWidth},kind,stack,!!el.closest('.dark')));
+  if(onPoint)c.on('click','series',event=>{
+   if(typeof event.value==='number')onPoint(event.name,event.seriesName);
+  });
+  const ro=new ResizeObserver(()=>{
+   const width=labelWidth();
+   if(options?.horizontal&&width!==categoryLabelWidth){
+    categoryLabelWidth=width;
+    c.setOption({yAxis:{axisLabel:{width}}});
+   }
+   c.resize();
+  });
   ro.observe(el);
   return()=>{ro.disconnect();c.dispose()};
- },[data,options,kind,stack]);
+ },[data,options,kind,stack,onPoint]);
  return <div ref={ref} style={{height:options?.height??(options?.horizontal?520:300),width:'100%'}}/>;
 }
 export const SimpleBarChart=(p:any)=><Chart {...p}/>;

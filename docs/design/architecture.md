@@ -1,126 +1,88 @@
 # システムアーキテクチャ
 
-基準: v31。論理的責務の設計を記述し、現行のPythonモジュール群とReact SPAを実装構造として示す。将来のアダプタ分離等は [ロードマップ](../product/roadmap.md) に記載する。
+Devmetry Core は、Codex Analytics v31 のデータ契約を維持するローカルのモジュラーモノリス。CLI はプロセス内で機能を組み立て、単一の SQLite ファイルに収集結果と検証記録を保持する。ブラウザは検証済み SQLite コピーを読み込む。
 
-## 1. 構成
+## 変更前の調査
 
-ログの収集・変換・検証・スナップショット生成は `log_analysis/` に配置する。分類プロファイルは同パッケージの `profiles/`、Pythonテストは `tests/` に置く。ルートの `Makefile` から各モジュールを実行し、収集結果はプロジェクト直下の `analytics.sqlite3` に保存する。
+| 領域 | 現行構成を選ぶ際に確認した変更前の実装 |
+|---|---|
+| 収集と保存 | `collector` がアダプター選択、正本・増分判定、SQL、トランザクションを担当。スキーマ定義は `storage`、作業分類、指示特徴量に分散し、分類ロジックも接続を受け取っていた。保存方法の変更が収集と分類の両方に波及した |
+| 分類 | ファイル区分、フェーズ、指示特徴量は各処理にまとまっていた。シェル分類と検証コマンドの識別が、関数内 import を介して相互に依存していた |
+| アダプター | Codex と Claude Code の探索、正規化、独立照合は既に個別実装。収集・検証・配信が具体クラスをロードする登録表を直接参照し、一部の旧分類モジュールが Codex の内部関数を再公開していた |
+| 検証と配信 | 検証が収集データの参照と品質表の更新を同じ接続で行い、指示特徴量も品質表を更新していた。配信は検証と SQLite のバックアップをロック下で実行しており、この一貫性は引き継ぐ |
+| Hook とブラウザ | 通知キュー、有限再試行、明示的な設定管理、ブラウザ側の統計・類似度・期間比較には独立した用途があった。通知が使う収集経路と配信用 DB の読取契約を維持する |
+
+## モジュールと依存方向
+
+矢印は呼出側から依存先への方向を示す。CLI 間の共有処理は `collector.collect` と `local_validation.record_validation` を介す。
 
 ```mermaid
-flowchart TB
-    subgraph PC["利用者のローカルPC"]
-        L["~/.codex/sessions/**/*.jsonl"]
-        subgraph COL["log_analysis/ の収集・変換"]
-            C["collector.py"]
-            A["activity.py / structured.py"]
-            B["behavior.py / shell_scan.py / js_extract.cjs"]
-            W["work.py / prompt_features.py"]
-            R["profiles/*.json"]
-            C --> A
-            C --> B
-            C --> W
-            R --> W
-        end
-        L --> C
-        C --> DB[("analytics.sqlite3")]
-        L --> Q["log_analysis/validate.py + log_analysis/classification_quality.py"]
-        DB --> Q
-        Q -->|"成功: error 0"| S["log_analysis/snapshot.py"]
-        DB --> S
-        S --> F[("frontend/public / dist: SQLite")]
-        F --> H["python -m http.server :8765"]
-        UI["React SPA"] -->|"同一オリジン fetch"| H
-        H --> UI
-        UI --> SQL["sql.js / WASM"]
-        SQL --> M["分類・統計・類似度（TypeScript）"]
-        M --> E["MUI / ECharts"]
-    end
+flowchart TD
+    CLI["CLI / ローカル処理の組み立て"] --> REG["local_sources"]
+    CLI --> ING["collection"]
+    CLI --> HS["hook_support"]
+    CLI --> Q["quality"]
+    CLI --> DB["storage"]
+    REG --> PL["adapters"]
+    REG --> SRC["source"]
+    PL --> SRC
+    PL --> CL["classification"]
+    SRC --> HSPEC["notifications"]
+    ING --> CL
+    ING --> DB
+    HS --> CL
+    Q --> SRC
+    Q --> CL
 ```
 
-HTTPは静的アセット配信のみ。Web API、常時起動する収集サービス、データベースサーバ、クラウドサービスは不要。初回に依存関係を取得する環境が必要。
-
-## 2. 主要責務
-
-| モジュール | 責務 |
+| モジュール | 責務と公開インターフェース |
 |---|---|
-| log_analysis/collector.py | ファイル探索、セッション識別、累積値→差分値、DBへの保存、増分更新 |
-| log_analysis/structured.py | 構造化イベント・人間指示の識別、観測操作の抽出、canonicalビュー |
-| log_analysis/activity.py | 活動記録、モデル、推論レベル、エージェントメタ情報 |
-| log_analysis/behavior.py | 観測/静的操作の整理、種別、分類バージョン |
-| log_analysis/shell_scan.py | シェルコマンドの安全な静的分割 |
-| log_analysis/js_extract.cjs | TypeScriptのASTでJavaScriptツール参照を抽出。コード評価なし |
-| log_analysis/work.py | ファイル種別、指示目的、フェーズ、検証シグネチャのルール |
-| log_analysis/prompt_features.py | Janome・英語単語処理、ハッシュ化、特徴量保存と照合 |
-| log_analysis/validate.py | ログ・DBの整合性、検証結果保存 |
-| log_analysis/classification_quality.py | 構造化イベント、指示、分類パーティション等の照合 |
-| log_analysis/snapshot.py | SQLite backup APIによる公開用コピー |
-| log_analysis/audit_samples.py | 分類・指示目的のサンプリングとラベル評価 |
-| frontend/audit-similarity.mjs | 類似度サンプリングとラベル評価（UIの純粋関数を共有） |
-| frontend/src/main.tsx | SQLite読込、フィルタ、状態管理、画面・集計 |
-| frontend/src/work-analysis.ts / work-metrics.ts | 作業分類と分析 |
-| frontend/src/similarity.ts | 指示/行動類似度、近傍抽出、比較ロジック |
-| frontend/src/statistics.ts / period-analysis.ts | 統計量、相関、比較区間 |
-| frontend/src/charts.tsx / trend-charts.tsx | 可視化、複合グラフの共通処理 |
-| frontend/src/*-view.tsx 等 | ユーザー向けの各分析画面 |
+| `source` / `notifications` | `Adapter`、`Session`、正規化行、独立照合用の `UsageEvidence`・`SourceInventory`、通知の `HookSpec`。指示、応答、引数は必要な処理中だけ使用する |
+| `adapters` / `local_sources` | コマンドの組み立て側が `local_sources.sources` で登録済みのアダプターとルートを選択する。登録表が具体実装を初期化し、元ログの形式、正規化、照合、Hook ペイロードの解釈を個別のアダプターへ委ねる |
+| `collection` | `ingest` は選択済みアダプターとセッションリポジトリを受け取る。対象・正本・増分を判定し、投影をセッション単位で置換する。手動 CLI と Hook は同じ収集処理を呼ぶ |
+| `classification` | 正規化処理で使う静的分類、ファイル区分、意図・作業フェーズ、指示特徴量。パッケージの公開関数と分類・分析の版を提供する。共有するシェルの字句処理は分類内部に置く |
+| `storage` | `open_database` がロックと SQLite の初期化を管理する。収集リポジトリは `by_path`・`by_id`・更新判定・`replace` を提供する。参照は `open_read_model` またはロック中の `database.read()`。品質表の置換は `save_quality`、配信用の複製は `backup` を使う。生の SQLite 接続と書込 SQL は内部に置く |
+| `quality` | `evaluate` は独立照合を提供するアダプターと読取モデルを受け取り、照合結果と分類インベントリを返す。独立集計と、分類関数を共有する構造検証の両方を含む |
+| `hook_support` | `enqueue`・`drain` が通知座標の保存と有限再試行を担当し、`manage` が明示的な設定の変更を担当する。実行する収集処理は `hooks.py` が渡す |
+| `local_validation` / `snapshot` / `audit_samples` | ローカル検証フローは `record_validation` で参照と品質記録を制御する。配信は同じロックの中で検証・記録・コピーを行い、ファイルごとにアトミックに公開する。監査サンプルは読取モデルから手動ラベル用の CSV を生成する |
 
-## 3. データの流れ
+アダプターの公開クラスを単一ファイルまたはパッケージの `plugin.py` に置き、`local_sources.ADAPTERS` に ID を登録する。収集と品質検証は選択済みの `Adapter` を受け取る。Hook 対応では `hook_spec` から設定場所、イベント、ペイロードデコーダーを返す。既存の設定管理は両 CLI が使用する JSON の `hooks` グループ形式に対応する。
 
-1. JSONLをセッション単位で走査し、正本候補を決定する。
-2. コアのセッション/トークンを保存する。活動・行動・特徴量の段階は分離して保存し、失敗時の再収集を可能にする。
-3. 収集結果を元ログと照合し、DBの整合性と分類パーティションを検証する。
-4. 検証エラーがなければコピーを生成し、静的HTTPで配信する。
-5. ブラウザはsql.jsでコピーを読み込み、配列に変換してDBハンドルを閉じる。
-6. Reactの状態とメモ化した集計・分析を使用して、日時・ディレクトリ条件で表示を再計算する。
+使用量との関連付けは `Adapter.usage_activity_links` がセッション内の根拠行と方法を返す。収集は分類ステージのセーブポイント内でセッションリポジトリに保存を依頼する。ブラウザは一度読み込んだ正本ビューと対応行を使い、選択期間によらず関連付けを解決した上で表示範囲を抽出する。 [ADR 0011](../adr/0011-purpose-activity-outcome.md)
 
-```mermaid
-sequenceDiagram
-    actor User
-    participant C as Collector
-    participant L as JSONL
-    participant D as SQLite
-    participant V as Validate
-    participant S as Snapshot
-    participant U as UI
-    User->>C: make collect
-    C->>L: scan / read
-    C->>D: 置換保存（コア・付加情報）
-    C->>V: make snapshot の前段
-    V->>L: 元情報の照合
-    V->>D: 整合性確認・検証結果保存
-    alt error なし
-      V->>S: 続行
-      S->>D: backup
-      S-->>U: 配信用DB
-      User->>U: 再読み込み
-      U->>U: DB読込・集計
-    else error あり
-      V-->>User: 終了コード非0
-    end
-```
+工程の根拠はアダプターが行動投影に追加する。短い語句から得る工程候補とコマンド比較の規則は共通分類の公開関数を利用する。ブラウザは正本の行動・ファイル・関連付けをセッション別に索引化し、ログ行順で工程とセッション内の改善候補を一度求める。期間ごとの工程コストと親子・兄弟参照の比較は、索引を絞り込んで集計する。 [ADR 0012](../adr/0012-process-analysis.md)
 
-## 4. 責務境界・依存関係
+`make test` は Python の AST で依存方向、公開シンボル、アダプター間の越境、循環、SQLite を import する箇所を検査する。単独実行は `python -m unittest log_analysis.tests.test_architecture`。SQL の更新は用途別の公開操作で制御し、参照モデルは読み取り専用接続で開く。 [データの所有権](data-model.md#論理的な所有権と更新境界) [ADR 0009](../adr/0009-modular-monolith.md)
 
-- 分析時にCodexのログやソースコードへブラウザが直接アクセスする必要はない。収集層が利用可能な観測情報へ正規化する。
-- 生ログの内容を永続化せず、必要なメタデータ・分類結果・統計的特徴を保存する。
-- データ品質検証は収集処理の成果を検証する。ただし分類・特徴量の再演算の一部は同一関数を共有するため、意味的な正解の独立検証ではない。
-- ContexaやGitHubは実行に必要なコンポーネントではない。
-- 現行は物理的に一つのローカルアプリケーション。クリーンアーキテクチャの厳密な依存規則やプラグイン契約を実装した構成ではない。
+## 実装と移行
 
-## 5. 非機能要件・制約
+1. アダプター導入済みの変更前実装で、固定した実ログから収集 DB と配信用コピーを作成する。
+2. 分類レイヤーの SQL を保存へ移し、シェル字句処理を分離する。登録と実装の組み立てを CLI 側へ移す。
+3. 収集の置換とセーブポイントをリポジトリに集約する。検証・監査・配信を公開された参照と保存の操作につなぎ、Hook から同じ収集処理を実行する。
+4. 依存規則のテスト、合成ログの回帰テスト、同じ実ログによる行・ビュー・品質の前後比較、既存 DB の増分収集を実行する。
 
-| 領域 | 現行の設計 |
+Python の内部 import パスを整理した。既存の Make ターゲット、CLI 名、導入済み Hook の起動先、DB のテーブルとビューは互換。アダプター導入後の DB はそのまま利用でき、この構造変更に伴うスキーマ移行と再収集は不要。アダプター導入前の DB は従来どおり初回に出典を追加する。 [ローカル運用](../operations/local-operations.md)
+
+## ダッシュボードの分析コンテキスト
+
+- `snapshot.ts` が静的 DB を読み取り、行をメモリに展開する。起動と明示的な再読み込みが取得の入口。
+- `analysis-context.ts` が有効な遷移と元の条件の履歴を管理する。共通条件、選択したセッション・区間・作業分類・行動分類、期間比較の対象 ID、画面固有の比較設定を扱う。画面は選択した値をコールバックで渡し、他画面の内部状態を参照しない。
+- `analysis-scope.ts` と `analysis-data.ts` がセッション ID で収集済みデータを結び、条件に一致するセッション集合と JST の時間窓を全観測記録に適用する。全観測範囲、モデル、作業分類、初回指示の分類はスナップショット単位で索引化する。
+- `main.tsx` が表示を組み立て、索引と対象行、集計を依存する条件ごとにメモ化する。期間比較の規模帯は `period-analysis.ts` の境界判定を件数計算と掘り下げの両方で使う。画面の集計はこの共通の記録選択の上に、指標ごとの適格条件を適用する。
+
+追加の分析条件と履歴はブラウザ内のメモリに置く。セッションやディレクトリを URL に追加しない。トップレベルのディレクトリ選択は既存の `localStorage` を使う。DB の列・ビューに対する変更はない。 [ADR 0010](../adr/0010-analysis-navigation.md)
+
+## 将来のサーバー集約
+
+エージェント追加は `Adapter` の実装と登録、探索方式の変更は入力側のアダプターまたは選択処理、永続化の変更はセッションリポジトリと参照モデルの実装に閉じる。分析の追加は目的に応じて分類規則、DB の公開投影、フロントエンド集計を追加する。配信方式は検証済みコピーを生成する境界から変更できる。
+
+将来の転送単位は正規化済みのセッション置換を起点に検討する。ローカルでの保存に使えるフィールドには機微な情報があるため、転送には許可列を持つ専用の投影を定義する。ネットワーク障害で送信対象を失わないよう、送信を導入する時点で確認応答と再送を管理する永続キューを設計する。現行の Hook キューが扱うのは許可された元ログの再読要求。
+
+| 論点 | 集約時の設計 |
 |---|---|
-| プライバシー | localhost bind、分析データの外部送信を必要としない、本文保存なし |
-| 更新整合性 | SQLiteトランザクション、外部キー、バックアップとファイル置換 |
-| 障害 | 収集失敗を段階別に記録。検証errorで配信更新を止める |
-| パフォーマンス | mtime/サイズ/バージョンによる増分更新、SQLiteビュー、ブラウザ側useMemo |
-| 可用性 | 個人端末でのオンデマンド実行。常時稼働・HAなし |
-| 拡張性 | プロファイルで汎用分類を拡張、共通分析関数。異なるエージェントの取り込み契約は未設計 |
+| 名前空間 | 組織・プロジェクト・実行環境を明示し、収集元の発行 ID と agent / native session ID を組み合わせる。既存 DB の `origin_id` は DB 系統の ID。複製 DB を異なる端末の同一性の証明に使わず、デバイス・CI ランナー・リモート実行環境の ID は登録時に個別発行する |
+| 更新と再送 | 正本セッションのバージョン付き置換を単位とし、送信元・セッション・版で冪等にする。確認応答まで保管し、通信失敗とオフライン時は上限付きで再試行。競合時は同版の内容不一致を記録し、古い版からの上書きを拒む |
+| 機密 | 組織・プロジェクトの識別子は明示登録。プロンプト、応答、引数、結果、パス、リポジトリ URL、ハッシュの転送は既定で除外する。送信前の許可列、保持期間、削除、認証とアクセス制御を別途設計する |
+| OTel / OTLP | モデル、入力・出力・キャッシュ、エージェント呼出し、ツール実行の意味が確認できるものを GenAI 属性や span に対応づける。相関 ID・開始終了・結果が足りない観測は無理に span にしない。OTLP は交換用、セッション正本・分類・証跡は Devmetry の契約を使用する |
 
-SQLiteスナップショット全体をメモリに読み込むため、ログ量の大幅な増加では転送・メモリ・近傍探索コストが増加する。大規模化に対する定量的性能測定やSLOは未確立。ログが書き換わる最中の収集、複数collector/並行snapshotの排他制御、認証・アクセス制御は保証しない。
-
-## 6. 技術選定
-
-Python 3.11+ / uv、SQLite、Janome 0.5.0、Node.js・TypeScript、React 18、Vite 6、MUI 6、ECharts 5、sql.js 1.x（詳細な版はlockファイルを正本とする）。
-
-選定理由は [ADR](../adr/README.md) を参照する。
+収集と UI はローカルで動く。端末間の結合、OTLP 送信、中央サーバーは後続作業。依存は Python 3.11+ / SQLite / Janome と既存の Node.js、React、Vite、MUI、ECharts、sql.js。現在のロックと Hook 管理は POSIX のローカルファイルシステムを前提とする。 [設計判断](../adr/0008-agent-adapters-and-hooks.md)
