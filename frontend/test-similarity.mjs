@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import ts from 'typescript';
 async function module(name){return import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(fs.readFileSync(new URL('./src/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64'))}
 const {buildIndex,scorePair,findPeers,defaults,efficiency,cosine}=await module('similarity');
-const {workMetrics}=await module('work-metrics');
+const {workMetrics}=await module('../server/work-metrics');
 const row=(id,total,extra={})=>({id,total,model:'m',effort:'low',role:'main',events:10,uncached:10,output:2,users:1,reads:4,searches:1,edits:2,tests:1,work:'design',complete:true,...extra});
 const rows=[row('a',100),row('b',900),row('c',100,{work:'implementation'}),row('d',200,{model:'n'}),row('e',150,{complete:false}),row('no',200),row('large',100,{events:50})];
 const phase=(id,p,i,k)=>({session_id:id,line_no:i,kind:k,target:p});

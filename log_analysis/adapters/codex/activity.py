@@ -25,7 +25,12 @@ def extract(path):
                 name=p.get('name'); cid=p.get('call_id'); k='tool_result' if k.endswith('output') else 'tool_call'
             elif t=='event_msg' and k=='user_message':
                 k=users.get(n,('user_message_fallback',None))[0]
-            elif t=='event_msg' and k in ('agent_message','task_started','task_complete','turn_started','turn_complete','turn_aborted','context_compacted','inter_agent_communication','token_count'): pass
+            elif t=='event_msg' and k in ('task_started','task_complete','turn_started','turn_complete','turn_aborted'):
+                turn_id=p.get('turn_id')
+                cid=turn_id if isinstance(turn_id,str) and turn_id else None
+                if k in ('task_complete','turn_complete') and p.get('error') is not None:
+                    k='turn_aborted'
+            elif t=='event_msg' and k in ('agent_message','context_compacted','inter_agent_communication','token_count'): pass
             elif t=='compacted': k='compacted'
             else: continue
             stamp=e.get('timestamp');

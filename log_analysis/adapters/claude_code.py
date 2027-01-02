@@ -130,7 +130,9 @@ class ClaudeCode:
         seen = set()
         commands = {}
         calls = {}
+        read_paths = {}
         results = defaultdict(list)
+        read_results = defaultdict(list)
         for line_no, record, message in records(path):
             if not identifier(record.get('timestamp')):
                 continue
@@ -141,6 +143,10 @@ class ClaudeCode:
                 for block in outcomes:
                     call_id = identifier(block.get('tool_use_id'))
                     error = block.get('is_error')
+                    if call_id in read_paths:
+                        content = block.get('content')
+                        amount = len(content.encode('utf-8')) if isinstance(content, str) and error is not True else None
+                        read_results[call_id].append(amount)
                     if call_id in calls:
                         results[call_id].append((line_no, 'failed' if error is True else 'completed' if error is False else None))
                 if not outcomes:
@@ -179,6 +185,8 @@ class ClaudeCode:
                 elif name in ('Read', 'Edit', 'Write', 'MultiEdit'):
                     file_path = identifier(args.get('file_path'))
                     actions = [('read' if name == 'Read' else 'edit', [file_path] if file_path else [])]
+                    if name == 'Read' and call_id and file_path:
+                        read_paths[call_id] = (line_no, stamp, posixpath.normpath(posixpath.join(cwd, file_path)))
                 elif name in ('Glob', 'Grep'):
                     actions = [('search', [])]
                 elif name in ('Agent', 'Task'):
@@ -192,7 +200,7 @@ class ClaudeCode:
                 for kind, paths in actions:
                     rows.append((line_no, stamp, kind, None, None))
                     if kind in ('read', 'edit'):
-                        for file_path in set(paths):
+                        for file_path in paths if kind == 'read' else dict.fromkeys(paths):
                             normalized = posixpath.normpath(posixpath.join(cwd, file_path))
                             rows.append((line_no, stamp, f'{kind}_file', normalized, None))
         for call_id, outcomes in results.items():
@@ -200,7 +208,32 @@ class ClaudeCode:
                 line_no, stamp = calls[call_id]
                 result_line, outcome = outcomes[0]
                 rows.append((line_no, stamp, 'process_result', outcome, result_line))
+        for call_id, amounts in read_results.items():
+            if len(amounts) == 1 and amounts[0] is not None:
+                line_no, stamp, path = read_paths[call_id]
+                rows.append((line_no, stamp, 'read_bytes', path, amounts[0]))
         return rows + classification.phase_rows(rows)
+
+    def display_evidence(self, path, command_lines, _prompt_line):
+        commands = {}
+        seen = set()
+        for line, record, message in records(path):
+            for block in blocks(message):
+                if record['type'] == 'user' and block.get('type') == 'tool_result':
+                    command = commands.pop(block.get('tool_use_id'), None)
+                    if command is not None:
+                        yield 'command', command
+                if record['type'] != 'assistant' or block.get('type') != 'tool_use':
+                    continue
+                call_id = identifier(block.get('id'))
+                if not call_id or call_id in seen:
+                    continue
+                seen.add(call_id)
+                if line in command_lines and block.get('name') == 'Bash':
+                    args = block.get('input')
+                    command = args.get('command') if isinstance(args, dict) else None
+                    if isinstance(command, str) and command.strip():
+                        commands[call_id] = command
 
     def structured(self, path):
         return []

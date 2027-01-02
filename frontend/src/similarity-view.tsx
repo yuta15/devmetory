@@ -26,7 +26,6 @@ export function SimilarityView({rows,actions,prompts,ready,onSelect,options,onOp
  return <>
  <section className="panel analysis-condition">
   <h3>比較する作業</h3>
-  <p className="muted intro">同じ種類・近い規模の作業と比べ、消費や操作が大きい記録を自動で見つけます。</p>
   <div className="analysis-grid primary-controls">
    {!scoped&&<TextField select fullWidth size="small" label="作業内容" value={options.category} onChange={e=>update('category',e.target.value)}>
     <MenuItem value="">すべての作業</MenuItem>
@@ -70,12 +69,12 @@ export function SimilarityView({rows,actions,prompts,ready,onSelect,options,onOp
  </Empty></section>:<>
  <section className="panel">
   <h3>近い作業の中央値の1.5倍以上だった割合</h3>
-  <p className="muted">各記録の {labels[options.metric]} を、条件が近い別の作業（3〜20件）の中央値と比較します。中央値の1.5倍以上の割合を作業分類ごとに表示します。</p>
+  <p className="muted">評価指標は {labels[options.metric]}。基準は近い作業3〜20件の中央値です。</p>
   <div className="cohort-chart">
    <div className="cohort-chart-head"><span>作業内容</span><span>1.5倍以上の割合</span><span>該当 / 比較可能</span></div>
    {result.byWork.map(g=><div className="cohort-chart-row" key={g.work}><div>{workName(g.work)}<small>{g.matched} / {g.total} 件比較</small></div><div className="cohort-meter"><div className="cohort-track" role="img" aria-label={g.ratioN?pct(g.high/g.ratioN*100):'算出不可'}>{g.ratioN>0&&<div style={{width:`${g.high/g.ratioN*100}%`}}/>}</div><strong>{g.ratioN?pct(g.high/g.ratioN*100):'—'}</strong></div><span>{g.ratioN?`${g.high} / ${g.ratioN}`:'—'}</span></div>)}
   </div>
-  <p className="analysis-note">割合が高い分類から、読込・検索・追加指示などの差を調べると、改善候補を探せます。値が大きいことだけで非効率とは判断できません。</p>
+  <p className="analysis-note">作業難易度・成果の品質は未評価です。</p>
  </section>
  <section className="panel">
   <h3>{labels[options.metric]}が特に大きかった作業</h3>

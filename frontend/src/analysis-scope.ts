@@ -8,6 +8,11 @@ export const day=(timestamp:string)=>stamp(timestamp).slice(0,10);
 export function timeKey(timestamp:string,unit:Granularity){
  const local=stamp(timestamp);
  if(unit==='月')return local.slice(0,7);
+ if(unit==='週'){
+  const date=new Date(local.slice(0,10)+'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);
+  return date.toISOString().slice(0,10);
+ }
  if(unit==='時間')return local.slice(0,13)+':00';
  return local.slice(0,10);
 }
@@ -44,8 +49,8 @@ export function timeWindow(range:DateRange,bucket?:Bucket){
  let start=range.start?midnight(range.start):-Infinity;
  let end=range.end?midnight(range.end)+dayMs:Infinity;
  if(bucket){
-  const first=bucket.unit==='月'?midnight(bucket.key+'-01'):bucket.unit==='日'?midnight(bucket.key):Date.parse(bucket.key.replace(' ','T')+':00+09:00');
-  let next=first+(bucket.unit==='時間'?hourMs:dayMs);
+  const first=bucket.unit==='月'?midnight(bucket.key+'-01'):(bucket.unit==='日'||bucket.unit==='週')?midnight(bucket.key):Date.parse(bucket.key.replace(' ','T')+':00+09:00');
+  let next=first+(bucket.unit==='時間'?hourMs:bucket.unit==='週'?7*dayMs:dayMs);
   if(bucket.unit==='月'){
    const [year,month]=bucket.key.split('-').map(Number);
    next=Date.UTC(year,month,1)-9*hourMs;

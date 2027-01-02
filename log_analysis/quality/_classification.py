@@ -58,7 +58,7 @@ def audit(reader, candidates, check):
     # Check partition/integrity separately from real-world semantic accuracy.
     all_file_rows=set(reader.rows("SELECT session_id,line_no,timestamp,operation,path,category,scope,evidence FROM work_file_events"))
     expected_files=set()
-    phase_errors=cue_errors=reference_errors=0
+    phase_errors=cue_errors=reference_errors=read_errors=0
     for sid,cwd in reader.rows("SELECT session_id,cwd FROM sessions"):
         actions=list(reader.rows("SELECT line_no,timestamp,kind,target,amount FROM behavior WHERE session_id=?",(sid,)))
         expected_files.update((sid,*r) for r in work.file_rows(actions,cwd))
@@ -66,14 +66,20 @@ def audit(reader, candidates, check):
         actual_phases=Counter((n,target) for n,_,k,target,_ in actions if k=='work_phase')
         phase_errors+=sum((expected_phases-actual_phases).values())+sum((actual_phases-expected_phases).values())
         tool_lines={n for n,_,k,target,_ in actions if k=='tool_call' or (k=='observed_event' and target=='CommandExecution')}
+        file_reads={(line,path) for line,_,kind,path,_ in actions if kind=='read_file'}
+        byte_rows=Counter((line,path) for line,_,kind,path,_ in actions if kind=='read_bytes')
         for n,_,kind,target,amount in actions:
-            if kind=='process_cue':
+            if kind=='read_bytes':
+                read_errors+=not ((n,target) in file_reads and byte_rows[(n,target)]==1
+                                  and type(amount) is int and amount>=0)
+            elif kind=='process_cue':
                 cue_errors+=target not in work.PROCESS_PHASES
             elif kind=='process_command_repeat':
                 reference_errors+=not (amount in tool_lines and 0<amount<n)
             elif kind=='process_result':
                 reference_errors+=not (n in tool_lines and isinstance(amount,int) and amount>n
                                         and target in ('failed','exit_zero','completed'))
+    check('File read byte evidence mismatch',0,read_errors)
     check('Work file evidence mismatch',0,len(expected_files^all_file_rows))
     raw_event_keys={(sid,n) for sid,n,*_ in all_rows}
     canonical_keys={(sid,n) for sid,n,*_ in canonical}

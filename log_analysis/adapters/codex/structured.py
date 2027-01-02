@@ -84,6 +84,14 @@ def actions(path,cwd,classify):
             if type(exit_code) is int: add('process_exit_code',amount=exit_code)
             if isinstance(parsed,list) and parsed and all(isinstance(x,dict) and x.get('type') in ('read','list_files','search') for x in parsed):
                 ops=[('read' if x['type']=='read' else 'search',[x['path']] if isinstance(x.get('path'),str) else []) for x in parsed]
+                static = classify(command, work)
+                if len(static) == len(ops):
+                    # The structured path can be the first operand of a read with several paths.
+                    for index, ((kind, targets), (static_kind, candidates)) in enumerate(zip(ops, static)):
+                        if kind == static_kind == 'read' and targets:
+                            paths = {posixpath.normpath(posixpath.join(work, name)) for name in candidates}
+                            if posixpath.normpath(posixpath.join(work, targets[0])) in paths:
+                                ops[index] = (kind, candidates)
             else: ops=classify(command,work,details)
             resolved=ops or [('other',[])]
             if any(kind=='git' for kind,_ in resolved): add('process_workdir',posixpath.normpath(work))
@@ -95,10 +103,17 @@ def actions(path,cwd,classify):
             has_unknown=any(a=='other' for a,_ in resolved)
             add('command_classification','partial' if has_unknown and any(a!='other' for a,_ in resolved) else 'unknown' if has_unknown else 'classified')
             for a,b in details: add(a,b)
+            output = i.get('aggregated_output')
+            if (i.get('status') == 'completed' and exit_code == 0 and isinstance(output, str)
+                    and len(resolved) == 1 and resolved[0][0] == 'read' and len(resolved[0][1]) == 1):
+                path = posixpath.normpath(posixpath.join(work, resolved[0][1][0]))
+                add('read_bytes', path, len(output.encode('utf-8')))
             for a,targets in ops or [('other',[])]:
                 add(a)
                 if a in ('read','edit'):
-                    for x in set(targets): add(a+'_file',posixpath.normpath(posixpath.join(work,x)))
+                    paths = targets if a == 'read' else dict.fromkeys(targets)
+                    for name in paths:
+                        add(a + '_file', posixpath.normpath(posixpath.join(work, name)))
         elif k=='FileChange':
             add('edit'); changes=i.get('changes');
             if isinstance(changes,dict):

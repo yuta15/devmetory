@@ -7,6 +7,15 @@ export function previousRange(r:DateRange):DateRange|null{
  const start=dateValue(r.start),end=dateValue(r.end),days=(end-start)/DAY+1;
  return {start:new Date(start-days*DAY).toISOString().slice(0,10),end:new Date(start-DAY).toISOString().slice(0,10)};
 }
+export function aroundChange(date:string,reference:DateRange){
+ const change=dateValue(date);
+ if(!Number.isFinite(change)||!rangeValid(reference))return null;
+ const duration=dateValue(reference.end)-dateValue(reference.start);
+ const end=new Date(change+duration).toISOString().slice(0,10);
+ const b={start:date,end};
+ const a=rangeValid(b)?previousRange(b):null;
+ return a&&rangeValid(a)?{a,b}:null;
+}
 export function periodStatus(a:DateRange,b:DateRange):'valid'|'missing'|'invalid'|'same'|'overlap'{
  if(!a.start||!a.end||!b.start||!b.end)return 'missing';
  if(!rangeValid(a)||!rangeValid(b))return 'invalid';

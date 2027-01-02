@@ -1,4 +1,4 @@
-import {agentKind} from './activity';
+import {agentKind} from './agent-kind';
 import {features} from './behavior-analysis';
 import {day,sessionModel} from './analysis-scope';
 import {classifyWorkBySession} from './work-analysis';
@@ -16,9 +16,21 @@ export function group<T>(rows:T[],key:(row:T)=>string){
  return groups;
 }
 
-export type TokenField='input_tokens'|'output_tokens'|'total_tokens'|'cached_input_tokens'|'reasoning_output_tokens';
+export type TokenField='input_tokens'|'output_tokens'|'total_tokens'|'cached_input_tokens'|'cache_write_input_tokens'|'reasoning_output_tokens';
 export const sum=(rows:Usage[],field:TokenField)=>rows.reduce((total,row)=>total+(row[field]??0),0);
 export const knownTotal=(rows:Usage[],field:TokenField)=>rows.some(row=>row[field]!=null)?sum(rows,field):null;
+export function tokenCoverage(rows:Usage[],field:TokenField){
+ let count=0;
+ let total=0;
+ for(const row of rows){
+  const value=row[field];
+  if(value==null)continue;
+  count++;
+  total+=value;
+ }
+ return {count,total:count?total:null};
+}
+
 const strictTotal=(rows:Usage[],field:TokenField)=>rows.length&&rows.every(row=>Number.isFinite(row[field]))?sum(rows,field):null;
 
 type Times={start:number;end:number};
@@ -40,14 +52,25 @@ function purposeOwners(purposes:Map<string,string[]>,parents:ReadonlyMap<string,
  return owners;
 }
 
-export function indexSnapshot(snapshot:Snapshot){
+export function indexSessions(snapshot:Snapshot){
  const ids=Object.keys(snapshot.cwds);
  const tokens=group(snapshot.tokens,row=>row.session_id),activity=group(snapshot.activity,row=>row.session_id);
  const agents=new Map(snapshot.agents.map(row=>[row.session_id,row]));
+ const model=new Map(ids.map(id=>[id,sessionModel(activity.get(id)??[],tokens.get(id)?.some(row=>row.source==='request')??false)]));
+ const effort=new Map(ids.map(id=>[id,[...new Set(activity.get(id)?.flatMap(row=>row.kind==='context'&&row.effort?[row.effort]:[]))].join(',')||'不明']));
+ const firstUser=new Map<string,number>();
+ for(const row of snapshot.activity)if(row.kind==='user_message'&&!firstUser.has(row.session_id))firstUser.set(row.session_id,row.line_no);
+ const main=new Set(snapshot.agents.filter(row=>agentKind(row)==='メインセッション').map(sessionKey));
+ return {ids,agents,model,effort,firstUser,main};
+}
+
+export function indexSnapshot(snapshot:Snapshot){
+ const sessionIndex=indexSessions(snapshot);
+ const {ids,agents}=sessionIndex;
  const behavior=new Set(snapshot.behaviorIds);
  const work=classifyWorkBySession(snapshot.actions,snapshot.files,ids,behavior);
  const bounds=new Map<string,Times>();
- for(const stream of [snapshot.tokens,snapshot.activity,snapshot.actions])for(const row of stream){
+ for(const stream of [snapshot.tokens,snapshot.activity,snapshot.actions,snapshot.files])for(const row of stream){
   const time=Date.parse(row.timestamp);
   if(!Number.isFinite(time))continue;
   const old=bounds.get(row.session_id);
@@ -68,21 +91,37 @@ export function indexSnapshot(snapshot:Snapshot){
  const purposes=new Map(ids.map(id=>[id,[...(hints.get(id)?.tags??['missing'])]]));
  const processPurposeOwners=purposeOwners(purposes,agents);
  const processPurposes=new Map(ids.map(id=>[id,purposes.get(processPurposeOwners.get(id)??id)!]));
- const model=new Map(ids.map(id=>[id,sessionModel(activity.get(id)??[],tokens.get(id)?.some(row=>row.source==='request')??false)]));
- const effort=new Map(ids.map(id=>[id,[...new Set(activity.get(id)?.flatMap(row=>row.kind==='context'&&row.effort?[row.effort]:[]))].join(',')||'不明']));
- const firstUser=new Map<string,number>();
- for(const row of snapshot.activity)if(row.kind==='user_message'&&!firstUser.has(row.session_id))firstUser.set(row.session_id,row.line_no);
- const main=new Set(snapshot.agents.filter(row=>agentKind(row)==='メインセッション').map(sessionKey));
- return {ids,agents,behavior,work,bounds,intent,purposes,processPurposes,processPurposeOwners,model,effort,firstUser,main};
+ return {...sessionIndex,behavior,work,bounds,intent,purposes,processPurposes,processPurposeOwners};
 }
 export type SnapshotIndex=ReturnType<typeof indexSnapshot>;
 
+const timeIndexes=new WeakMap<object,{index:number;time:number}[]>();
+
+export function recordsInWindow<T extends {session_id:string;timestamp:string}>(rows:T[],members:ReadonlySet<string>,window:Times){
+ let sorted=timeIndexes.get(rows);
+ if(!sorted){
+  sorted=rows.map((row,index)=>({index,time:Date.parse(row.timestamp)}))
+   .filter(row=>Number.isFinite(row.time)).sort((a,b)=>a.time-b.time);
+  timeIndexes.set(rows,sorted);
+ }
+ const bound=(time:number)=>{
+  let low=0,high=sorted.length;
+  while(low<high){
+   const middle=Math.floor((low+high)/2);
+   if(sorted[middle].time<time)low=middle+1;
+   else high=middle;
+  }
+  return low;
+ };
+ const result:T[]=[];
+ for(let i=bound(window.start),end=bound(window.end);i<end;i++){
+  const row=rows[sorted[i].index];
+  if(members.has(row.session_id))result.push(row);
+ }
+ return result;
+}
 export function selectRecords(snapshot:Snapshot,members:ReadonlySet<string>,window:Times){
- const select=<T extends {session_id:string;timestamp:string}>(rows:T[])=>rows.filter(row=>{
-  if(!members.has(row.session_id))return false;
-  const at=Date.parse(row.timestamp);
-  return at>=window.start&&at<window.end;
- });
+ const select=<T extends {session_id:string;timestamp:string}>(rows:T[])=>recordsInWindow(rows,members,window);
  return {tokens:select(snapshot.tokens),activity:select(snapshot.activity),actions:select(snapshot.actions),files:select(snapshot.files)};
 }
 export type Records=ReturnType<typeof selectRecords>;

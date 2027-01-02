@@ -86,9 +86,9 @@ function Bottlenecks({sessions,related,signal,onSignal,onSession}:{
   .filter(item=>item.kind===signal).map(item=>({id:session.id,item})))
   .sort((a,b)=>Date.parse(b.item.anchor.timestamp)-Date.parse(a.item.anchor.timestamp)):[],[focus,sessions,related,signal]);
  return <section className="panel">
-  <h3>改善候補と関連コスト</h3>
-  <p className="muted">反復や待機の記録から調べる候補を示します。関連コストは該当操作だけに対応する使用量更新と、計測できた処理時間です。候補の種類をまたぐ同じ操作・使用量があるため、行同士の合計はできません。</p>
-  {totals.length?<Table label="改善候補の発生と関連コスト" heads={['候補の種類','発生回数','セッション','関連トークン','処理時間（秒）']}>
+  <h3>改善候補と関連使用量</h3>
+  <p className="muted">関連使用量と処理時間は該当操作の記録分です。候補間で同じ操作や使用量が重複します。</p>
+  {totals.length?<Table label="改善候補の発生と関連使用量" heads={['候補の種類','発生回数','セッション','関連トークン','処理時間（秒）']}>
    {totals.map(row=><tr key={row.kind} className={row===focus?'activity-selected':undefined}>
     <th scope="row">{signalDetails[row.kind].name}</th>
     <td><Button size="small" aria-expanded={row===focus} aria-label={`${signalDetails[row.kind].name}の根拠を表示（${row.count}件）`}
@@ -134,13 +134,13 @@ export function ActivityCosts({sessions,all,comparisonScope=all,agents,purposes,
  const tokenSum=activityCoverage(totals).tokenSum;
  return <>
   <section className="panel">
-   <h3>目的別の工程コスト</h3>
+   <h3>目的別の工程と使用量</h3>
    <div className="activity-filters">
     <PurposeFilter value={purpose} onChange={onPurpose} id="work-purpose"/>
     {purpose&&purposes&&onComparePurpose&&<PurposeFilter value={otherPurpose} onChange={onComparePurpose} id="compare-work-purpose" label="比較する目的" empty="比較なし" exclude={purpose}/>}
    </div>
    <p className="muted">目的は初回の明示指示から推定します。子に指示の記録がない場合は、親の目的に子の記録も含めます。複数候補のあるセッションは両方の目的に含まれ得ます。</p>
-   {!ready&&<p className="analysis-note">工程分析の根拠を追加するには元ログを再収集してください。既存の操作記録からも工程候補を表示します。</p>}
+   {!ready&&<p className="analysis-note">工程分析の根拠を追加するには元ログを再収集してください。手がかりがない操作の工程は不明と表示します。</p>}
    <Coverage totals={totals}/>
    {purpose&&otherPurpose&&<><strong>比較対象 · {purposeName(otherPurpose)}</strong><Coverage totals={other}/></>}
    {totals.length||other.length?<Table label="工程別の使用量と処理時間" heads={['作業工程（推定）','関連する総トークン','入力・出力（tokens）','計測時間（秒）','セッション',...(purpose&&otherPurpose?[`比較 · ${purposeName(otherPurpose)}`]:[])]}>
@@ -180,7 +180,7 @@ export function ActivityCosts({sessions,all,comparisonScope=all,agents,purposes,
   <Bottlenecks sessions={sessions} related={related} signal={signal} onSignal={onSignal} onSession={onSession}/>
   {pairs.length>0&&<section className="panel">
    <h3>親子エージェントの分担と共通作業</h3>
-   <p className="muted">同じ分析範囲にいる直接の親子を比較します。使用量は各セッションの記録分です。委譲や待機の操作に関連する使用量は改善候補で確認できます。</p>
+   <p className="muted">分析範囲内の直接の親子が対象。使用量は各セッションの記録分です。</p>
    <Table label="親子の担当工程と重複候補" heads={['親セッション','子セッション','共通の読込パス / 子のパス','共通の検証 / 子の検証']}>
     {pairs.slice(0,pairLimit).map(row=><tr key={row.child}>
      <td><Button size="small" onClick={()=>onSession(row.parent)}>{row.parent}</Button>
@@ -200,10 +200,7 @@ export function ActivityCosts({sessions,all,comparisonScope=all,agents,purposes,
 function inference(row:Observation){
  const basis=row.basis;
  if(basis.kind==='cue')return `メッセージの手がかり #${basis.line}`;
- if(basis.kind==='nearby')return `直前の工程から推定 #${basis.line}`;
- if(basis.kind==='retry')return `検証失敗と再実行の間の変更 · 失敗 #${basis.line}`;
- if(basis.kind==='between')return `前後で同じ工程を推定 #${basis.before}、#${basis.after}`;
- return basis.kind==='operation'?'操作の種類から推定':'工程を推定する根拠が不足';
+ return '工程を推定する根拠が不足';
 }
 
 export function ActivityTimeline({session,purposes,delegatedPurpose,phase,line,reference,onPhase}:{
@@ -298,11 +295,11 @@ export function ActivityPeriod({a=emptySessions,b=emptySessions,relatedA=emptySi
  const kinds=[...new Set([...signalsA,...signalsB].map(row=>row.kind))];
  const denominatorA=a.filter(row=>row.observations.length).length,denominatorB=b.filter(row=>row.observations.length).length;
  return <section className="panel">
-  <h3>工程コストと改善候補の期間比較</h3>
+  <h3>工程の使用量と改善候補の期間比較</h3>
   <PurposeFilter value={purpose} onChange={onPurpose} id="period-purpose"/>
   <p className="muted">各期間に全観測範囲が収まるセッションを使います。トークンの中央値は総量欠損のないセッション、時間の中央値は該当工程の計測があるセッションが対象です。</p>
   <div className="activity-period-coverage"><div><strong>A 基準期間</strong><Coverage totals={totalsA}/></div><div><strong>B 比較期間</strong><Coverage totals={totalsB}/></div></div>
-  {phases.length?<Table label="期間ごとの工程コスト" heads={['工程（推定）','A トークン中央値 / 件数','B トークン中央値 / 件数','差 B−A（tokens）','A 時間中央値（秒）/ 件数','B 時間中央値（秒）/ 件数']}>
+  {phases.length?<Table label="期間ごとの工程別使用量" heads={['工程（推定）','A トークン中央値 / 件数','B トークン中央値 / 件数','差 B−A（tokens）','A 時間中央値（秒）/ 件数','B 時間中央値（秒）/ 件数']}>
    {phases.map(phase=>{
     const before=left.get(phase),after=right.get(phase);
     const tokens=(side:'A'|'B',row:typeof before)=><>{n(row?.value??null)} / {row?.ids.size?<Button size="small" aria-label={`期間 ${side}の${phaseName(phase)}を調べる（${row.ids.size}件）`}
@@ -317,7 +314,7 @@ export function ActivityPeriod({a=emptySessions,b=emptySessions,relatedA=emptySi
   </Table>:<p className="empty">比較できる工程・使用量の記録がありません。</p>}
   {kinds.length>0&&<>
    <h4>改善候補の観測頻度</h4>
-   <p className="muted">分母は操作を記録したセッション数です。ソースや捕捉率の違いが、頻度と関連コストに影響します。</p>
+   <p className="muted">分母は操作を記録したセッション数です。ソースや捕捉率の違いが、頻度と関連使用量に影響します。</p>
    <Table label="期間ごとの改善候補" heads={['改善候補','A 発生セッション / 分母','B 発生セッション / 分母','A 関連トークン','B 関連トークン']}>
     {kinds.map(kind=>{
      const before=signalsA.find(row=>row.kind===kind),after=signalsB.find(row=>row.kind===kind);

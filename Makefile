@@ -12,7 +12,7 @@ setup:
 	cd frontend && npm install
 collect:
 	$(PYTHON) -m log_analysis.collector $(if $(DIR),"$(DIR)",) $(SOURCE_ARGS) --db "$(DB)" $(if $(FORCE),--force,)
-	$(MAKE) snapshot
+	$(PYTHON) -m log_analysis.snapshot $(VERIFY_ARGS) --frontend "$(FRONTEND_DIR)" --retry-changed
 validate:
 	$(PYTHON) -m log_analysis.validate $(VERIFY_ARGS)
 snapshot:
@@ -30,7 +30,7 @@ build:
 publish: collect
 	$(MAKE) build
 start:
-	$(PYTHON) -m http.server 8765 --bind 127.0.0.1 --directory frontend/dist
+	cd frontend && DEVMETRY_PYTHON="$(if $(wildcard .venv/bin/python),$(abspath $(PYTHON)),$(PYTHON))" node .analysis-build/index.js
 test:
 	$(PYTHON) -m unittest discover
 	cd frontend && npm test

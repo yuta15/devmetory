@@ -8,7 +8,7 @@
 /* v12: consistent Material-inspired typography and spacing */
 .light{--bg:#f4f6fa;--surface:#fff;--text:#1f1f1f;--muted:#444746;--border:#dce1e9;--accent:#0b57d0}.dark{--bg:#131314;--surface:#1e1f20;--text:#e3e3e3;--muted:#c4c7c5;--border:#444746;--accent:#a8c7fa}.light,.dark{font-family:Roboto,'Noto Sans JP',system-ui,sans-serif;font-size:14px;line-height:1.6}.metric.MuiPaper-root{padding:24px;gap:12px;min-height:148px;border-radius:20px;color:var(--text)}.metric span{font-size:14px;font-weight:500;color:var(--muted)}.metric b{font-size:32px;font-weight:500;line-height:1.2}.metric small{font-size:12px}.panel{padding:24px!important;border-radius:20px}.panel h3{font-size:20px;font-weight:500;line-height:1.4;margin-bottom:12px}h1{font-size:28px;font-weight:500}.three+.three{margin-top:16px}.filters{padding:24px}.empty{min-height:120px;display:grid;place-items:center;color:var(--muted);padding:24px;background:var(--bg);border-radius:12px}td,th{font-variant-numeric:tabular-nums}td:not(:first-child),th:not(:first-child){text-align:right}table{font-size:13px}.chart{margin:8px 0}.insight{padding:16px}.panel p{line-height:1.6}
 
-.header-actions{display:flex;align-items:center;gap:8px}.header-actions .MuiIconButton-root{width:40px;height:40px;color:var(--text)}.header-actions .MuiIconButton-root:hover{background:var(--selected)}
+.header-actions{display:flex;align-items:center;gap:8px;margin-inline-start:auto}.header-actions .MuiIconButton-root{width:40px;height:40px;color:var(--text)}.header-actions .MuiIconButton-root:hover{background:var(--selected)}
 
 /* Work-content analysis, using the existing Material-inspired theme. */
 .work-panel .muted{margin:0 0 16px}
@@ -114,7 +114,8 @@
 
 .filters.analysis-base-filters{grid-template-columns:minmax(0,2fr) minmax(0,1fr);margin-bottom:12px}
 .filters.analysis-base-filters.has-source{grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr))}
-.filters.analysis-date-filters{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px}
+.filters.analysis-date-filters{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:12px}
+.filters.analysis-date-filters.has-unit{grid-template-columns:repeat(3,minmax(0,1fr))}
 .analysis-base-filters>*,.analysis-date-filters>*{min-width:0}
 .analysis-links,.analysis-scope{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:12px 0}
 .analysis-links>.MuiAutocomplete-root,.analysis-links>.MuiTextField-root{flex:0 1 19rem;max-width:100%;min-width:0}
@@ -127,7 +128,7 @@
  .analysis-base-filters>.MuiAutocomplete-root{grid-column:1/-1}
 }
 @media(max-width:560px){
- .filters.analysis-base-filters,.filters.analysis-base-filters.has-source,.filters.analysis-date-filters{grid-template-columns:minmax(0,1fr)}
+ .filters.analysis-base-filters,.filters.analysis-base-filters.has-source,.filters.analysis-date-filters,.filters.analysis-date-filters.has-unit{grid-template-columns:minmax(0,1fr)}
  .analysis-links>.MuiAutocomplete-root,.analysis-links>.MuiTextField-root{flex-basis:100%}
 }
 
@@ -150,3 +151,91 @@
 .activity-transitions span{overflow-wrap:anywhere}
 .activity-transitions span+span::before{content:'→';margin-inline-end:8px;color:var(--muted)}
 .activity-table td,.activity-table th{overflow-wrap:anywhere;max-width:28rem}
+
+.analysis-links > .status{margin:0}
+.overview-metrics .metric b{overflow-wrap:anywhere}
+
+@media(max-width:650px){
+ aside[aria-label="分析画面"]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:8px 12px}
+ aside[aria-label="分析画面"] button{min-width:0;margin:0;padding:10px 4px;text-align:center}
+ header .header-actions span{display:inline-flex;margin:0}
+}
+
+.ledger-grid,
+.ledger-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 12px;
+}
+.ledger-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  margin: 0 0 14px;
+}
+.ledger-cards .panel,
+.ledger-grid .panel { margin: 0; min-width: 0; }
+.ledger-cards dd { margin: .35rem 0 0; }
+.ledger-value { font-size: 1.3rem; font-weight: 600; overflow-wrap: anywhere; }
+.ledger-chart h2,
+.ledger-results h2 { font-size: 1rem; }
+.ledger-grid { margin: 0 0 16px; }
+.ledger-period { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.filters.ledger-filters {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.ledger-filter-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ledger-filter-fields > * { min-width: 0; }
+.ledger-filter-fields input { min-width: 0; }
+.dark .ledger-datetime input { color-scheme: dark; }
+.ledger-filter-actions { display: flex; }
+.ledger-table { overflow-x: auto; }
+.ledger-table .ledger-id-table th,
+.ledger-table .ledger-id-table td { text-align: left; }
+.ledger-table .ledger-id-table th,
+.ledger-table .ledger-id-table td { padding-inline: 10px; }
+.ledger-table code,
+.ledger-info code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ledger-id-table .ledger-task-id {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: 0;
+  font-family: monospace;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ledger-pagination .MuiTablePagination-toolbar {
+  justify-content: flex-end;
+  gap: 4px;
+  padding-inline: 0;
+}
+.ledger-pagination .MuiTablePagination-spacer { display: none; }
+.ledger-pagination .MuiTablePagination-actions { flex-shrink: 0; margin-inline-start: 4px; }
+.ledger-pagination .MuiTablePagination-displayedRows { margin: 0; }
+@media (max-width: 560px) {
+  .ledger-filter-fields .ledger-datetime { grid-column: 1 / -1; }
+  .task-list-page .filters { padding: 16px; }
+  .task-list-page .ledger-results { padding: 16px !important; }
+}
+@media (min-width: 381px) and (max-width: 560px) {
+  .task-list-page .analysis-date-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
+@media (max-width: 380px) {
+  .ledger-filter-fields { grid-template-columns: minmax(0, 1fr); }
+}
+.ledger-info {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+}
+.ledger-info dd { margin: 0; }
+.ledger-instruction { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .ledger-info { grid-template-columns: minmax(0, 1fr); }
+  .ledger-info dd { margin-bottom: .5rem; }
+}

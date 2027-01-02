@@ -144,7 +144,7 @@ def extract(path,cwd):
             for kind,targets in actions:
                 add(n,t,kind)
                 if kind.startswith('agent_'): add(n,t,'agent')
-                for target in set(targets):
+                for target in targets if kind=='read' else dict.fromkeys(targets):
                     if kind in ('read','edit'): add(n,t,'read_file' if kind=='read' else 'edit_file',normalize(target,work or cwd))
     types, observed = structured.actions(path,cwd,classify)
     # Keep outer-call inventory separate from observed operations. For modern logs,

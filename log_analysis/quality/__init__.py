@@ -5,7 +5,9 @@ from pathlib import Path
 from ..source import Adapter, UsageEvidence
 from . import _classification, _prompt
 
-__all__ = ('evaluate',)
+SOURCE_CHANGED = 'Source changed since collection'
+
+__all__ = ('SOURCE_CHANGED', 'evaluate')
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,14 @@ def _source_candidates(selected, target):
     return candidates, bad, excluded
 
 
+def _rank(path):
+    try:
+        stat = path.stat()
+        return stat.st_size, stat.st_mtime_ns
+    except OSError:
+        return None
+
+
 def evaluate(reader, selected, target, registered_agents):
     checks = []
 
@@ -56,30 +66,34 @@ def evaluate(reader, selected, target, registered_agents):
     check('Source parse errors', 0, bad)
     check('Source metadata missing', 0, excluded, 'warning')
     rows = reader.rows("""
-        SELECT s.session_id,s.path,s.cwd,SUM(t.total_tokens),p.agent,p.native_id,p.adapter_version
+        SELECT s.session_id,s.path,s.cwd,SUM(t.total_tokens),p.agent,p.native_id,p.adapter_version,s.size,s.mtime_ns
         FROM sessions s LEFT JOIN token_usage_events t USING(session_id)
         LEFT JOIN session_sources p USING(session_id) GROUP BY s.session_id
         """)
     actual = {}
     missing_provenance = outside_selection = unknown_agents = 0
-    for sid, path, cwd, total, agent, native_id, version in rows:
+    for sid, path, cwd, total, agent, native_id, version, size, mtime in rows:
         missing_provenance += agent is None
         outside_selection += agent is not None and agent not in agents
         unknown_agents += agent is not None and agent not in registered_agents
         if agent in agents and (target is None or Path(cwd).is_relative_to(target)):
-            actual[sid] = (path, total, agent, native_id, version)
+            actual[sid] = (path, total, agent, native_id, version, (size, mtime))
     check('Sessions missing source provenance', 0, missing_provenance)
     check('Unregistered source adapters', 0, unknown_agents)
     check('Sessions outside source selection', 0, outside_selection, 'warning')
     check('Missing source sessions', 0, len(candidates.keys() - actual.keys()))
     check('Extra DB sessions', 0, len(actual.keys() - candidates.keys()), 'warning')
     wrong = mismatch = resets = provenance = expected = observed = 0
+    changed = set()
     for sid in candidates.keys() & actual.keys():
         candidate = candidates[sid]
-        path, total, agent, native_id, version = actual[sid]
+        path, total, agent, native_id, version, rank = actual[sid]
         wrong += path != str(candidate.path)
         usage = candidate.usage
         provenance += (agent, native_id, version) != (candidate.adapter.id, usage.session.native_id, candidate.adapter.version)
+        if path == str(candidate.path) and rank != candidate.rank:
+            changed.add(sid)
+            continue
         if usage.reset:
             resets += 1
             continue
@@ -100,6 +114,9 @@ def evaluate(reader, selected, target, registered_agents):
         check('Missing ' + table, 0, reader.first(
             f'SELECT COUNT(*) FROM sessions WHERE session_id NOT IN (SELECT session_id FROM {table})'
         )[0], 'warning')
-    inventory = _classification.audit(reader, candidates, check)
-    inventory.extend(_prompt.audit(reader, candidates, check))
+    auditable = {sid: candidate for sid, candidate in candidates.items() if sid not in changed}
+    inventory = _classification.audit(reader, auditable, check)
+    inventory.extend(_prompt.audit(reader, auditable, check))
+    changed.update(sid for sid, candidate in auditable.items() if _rank(candidate.path) != candidate.rank)
+    check(SOURCE_CHANGED, 0, len(changed))
     return checks, inventory

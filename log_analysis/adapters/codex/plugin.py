@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .._hook_payload import transcript
 from ...source import HookSpec
-from . import activity, audit, behavior, usage
+from . import activity, audit, behavior, display, usage
 from . import structured as structured_log
 
 __all__ = ('Codex',)
@@ -12,7 +12,7 @@ __all__ = ('Codex',)
 
 class Codex:
     id = 'codex'
-    version = 1
+    version = 2
 
     def root(self):
         return Path(os.environ.get('CODEX_HOME') or '~/.codex').expanduser() / 'sessions'
@@ -41,6 +41,7 @@ class Codex:
 
     structured = staticmethod(structured_log.extract)
     usage_activity_links = staticmethod(usage.activity_links)
+    display_evidence = staticmethod(display.evidence)
     users = staticmethod(structured_log.user_rows)
     evidence = staticmethod(usage.evidence)
     inventory = staticmethod(audit.inventory)

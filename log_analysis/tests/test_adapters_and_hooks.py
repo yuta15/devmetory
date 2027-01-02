@@ -71,9 +71,11 @@ class PluginsTest(unittest.TestCase):
                 """)), [(12, 0, 10, 6, None, 18), (None, None, None, 0, None, None)])
                 self.assertEqual(conn.first("SELECT COUNT(*) FROM behavior WHERE kind='tool_call'")[0], 1)
                 self.assertEqual(conn.first("SELECT COUNT(*) FROM prompt_meta")[0], 0)
+                self.assertEqual(list(conn.rows("SELECT target,amount FROM analysis_behavior WHERE kind='read_bytes'")),
+                                 [(str(root.resolve() / 'src/main.py'), len('SECRET'.encode('utf-8')))])
             self.assertNotIn(b'SECRET', db.read_bytes())
 
-    def test_v31_provenance_migrates_without_reparse(self):
+    def test_v31_provenance_migrates_and_refreshes_new_adapter_projection(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_rows(root / 'a.jsonl', codex_rows(root))
@@ -82,9 +84,10 @@ class PluginsTest(unittest.TestCase):
             with closing(sqlite3.connect(db)) as conn, conn:
                 conn.execute('DROP TABLE session_sources')
                 conn.execute('DROP TABLE collection_origin')
+            self.assertEqual(collect(root, db=db)['updated'], 1)
             self.assertEqual(collect(root, db=db)['unchanged'], 1)
             with open_read_model(db) as conn:
-                self.assertEqual(list(conn.rows('SELECT * FROM session_sources')), [('shared', 'codex', 'shared', 1)])
+                self.assertEqual(list(conn.rows('SELECT * FROM session_sources')), [('shared', 'codex', 'shared', 2)])
                 origin_id = conn.first('SELECT origin_id FROM collection_origin')[0]
             with open_read_model(db) as conn:
                 self.assertEqual(conn.first('SELECT origin_id FROM collection_origin')[0], origin_id)

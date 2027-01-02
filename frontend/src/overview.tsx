@@ -1,81 +1,55 @@
-import React,{useMemo} from 'react';
+import React from 'react';
 import {Autocomplete,Button,Paper,TextField,createFilterOptions} from '@mui/material';
-import {StackedBarChart,SimpleBarChart} from './charts';
-import {TrendCharts,type TrendPoint} from './trend-charts';
-import {knownTotal,sum,type Records,type SnapshotIndex} from './analysis-data';
-import type {Usage} from './snapshot';
-import type {Bucket,Granularity} from './analysis-context';
+import {TrendCharts} from './trend-charts';
+import type {Metrics} from './analysis-api';
+import {fmt as metricNumber,pct} from './metric-panels';
+import {type Bucket,type Granularity} from './analysis-context';
 
 const filterBuckets=createFilterOptions<string>({limit:100});
-const fmt=(n:number)=>new Intl.NumberFormat('ja-JP',{maximumFractionDigits:1,notation:n>=10000?'compact':'standard'}).format(n);
+const fmt=(n:number|null)=>n===null?'—':n.toLocaleString('ja-JP');
+const compact=(n:number|null)=>n===null?'—':new Intl.NumberFormat('ja-JP',{maximumFractionDigits:1,notation:n>=10000?'compact':'standard'}).format(n);
+const signed=(n:number)=>n.toLocaleString('ja-JP',{signDisplay:'exceptZero',maximumFractionDigits:1});
+
 function Stat({label,value,sub}:{label:string;value:string|number;sub:string}){
  return <Paper elevation={0} className="metric"><span>{label}</span><b>{value}</b><small>{sub}</small></Paper>;
 }
 
-type Props={records:Records;index:SnapshotIndex;buckets:Map<string,Usage[]>;bucketKey:(time:string)=>string;unit:Granularity;
- choice:string;onChoice:(value:string)=>void;onDrill:(page:'work'|'behavior',bucket:Bucket)=>void};
-export function Overview({records,index,buckets,bucketKey,unit,choice,onChoice,onDrill}:Props){
- const data=useMemo(()=>{
-  const known=records.tokens.filter(row=>row.input_tokens!=null&&row.cached_input_tokens!=null);
-  const total=knownTotal(records.tokens,'total_tokens');
-  const mainWithUsage=new Set(records.tokens.filter(row=>index.main.has(row.session_id)).map(row=>row.session_id));
-  const covered=[...mainWithUsage].filter(id=>index.firstUser.has(id)).length;
-  const instructions=new Map<string,{first:number;additional:number}>();
-  let additional=0;
-  for(const row of records.activity){
-   if(row.kind!=='user_message'||!index.main.has(row.session_id))continue;
-   const key=bucketKey(row.timestamp);
-   const count=instructions.get(key)??{first:0,additional:0};
-   if(index.firstUser.get(row.session_id)===row.line_no)count.first++;
-   else{
-    count.additional++;
-    if(mainWithUsage.has(row.session_id))additional++;
-   }
-   instructions.set(key,count);
-  }
-  const usage:TrendPoint[]=[],output:TrendPoint[]=[],cache:TrendPoint[]=[];
-  const validBuckets:string[]=[];
-  for(const [key,rows] of buckets){
-   const value=rows.length?knownTotal(rows,'total_tokens'):0;
-   if(rows.length&&value!==null)validBuckets.push(key);
-   usage.push({key,group:'総使用量',value});
-   output.push({key,group:'出力',value:rows.length?knownTotal(rows,'output_tokens'):0});
-   const complete=rows.filter(row=>row.input_tokens!=null&&row.cached_input_tokens!=null);
-   const cached=rows.length?knownTotal(complete,'cached_input_tokens'):0;
-   cache.push({key,group:'キャッシュ済み',value:cached},{key,group:'非キャッシュ',value:cached===null?null:Math.max(0,sum(complete,'input_tokens')-cached)});
-  }
-  const userSeries=[...new Set([...buckets.keys(),...instructions.keys()])].sort().flatMap(key=>[
-   {key,group:'初回指示',value:instructions.get(key)?.first??0},{key,group:'追加指示',value:instructions.get(key)?.additional??0},
-  ]);
-  return {known,total,mainWithUsage,covered,additional,hasInstructions:instructions.size>0,usage,output,cache,validBuckets,userSeries};
- },[records,index,buckets,bucketKey]);
- const selected=data.validBuckets.includes(choice)?choice:'';
- const pick=(key:string)=>{if(data.validBuckets.includes(key))onChoice(key)};
- const input=sum(data.known,'input_tokens'),cached=sum(data.known,'cached_input_tokens');
+type Props={
+ metrics:Metrics;unit:Granularity;
+ choice:string;onChoice:(value:string)=>void;
+ onDrill:(page:'work'|'behavior',bucket:Bucket)=>void;
+};
+export function Overview({metrics,unit,choice,onChoice,onDrill}:Props){
+ const {current,observed,task,priorRange:prior,delta,percent,timeline}=metrics;
+ const data=timeline.map(row=>({key:row.key,group:'総使用量',value:row.total}));
+ const valid=data.filter(point=>point.value!==null).map(point=>point.key);
+ const selected=valid.includes(choice)?choice:'';
  return <>
-  <div className="metrics">
-   <Stat label="総トークン使用量" value={data.total===null?'—':fmt(data.total)} sub={data.total===null?'総使用量の記録なし':`${data.total.toLocaleString()} tokens（記録分）`}/>
-   <Stat label="メインセッション数" value={data.mainWithUsage.size} sub="期間内に使用量記録があるメイン"/>
-   <Stat label="追加指示 / セッション" value={data.covered?(data.additional/data.covered).toFixed(1):'—'} sub={`指示記録あり ${data.covered} / ${data.mainWithUsage.size} メイン`}/>
-   <Stat label="非キャッシュ入力" value={data.known.length?fmt(input-cached):'—'} sub={data.known.length?`内訳判明分 / キャッシュ率 ${input?(cached/input*100).toFixed(1)+'%':'—'}`:'内訳の記録なし'}/>
+  <div className="metrics overview-metrics">
+   <Stat label="総トークン使用量" value={compact(current.total.total)} sub={`${fmt(current.total.total)} tokens（${fmt(current.total.count)} / ${fmt(current.updates)} 記録）`}/>
+   <Stat label="前期間との差" value={delta===null?'—':percent===null?signed(delta)+' tokens':signed(percent)+'%'}
+    sub={prior?`${prior.start} 〜 ${prior.end}${delta===null?' · 使用量記録が不足':percent===null?'':' · '+signed(delta)+' tokens'}`:'比較期間なし'}/>
+   <Stat label="観測セッション" value={fmt(observed)} sub={`使用量の更新記録あり ${fmt(current.sessions)} 件`}/>
+   <Stat label="入出力・キャッシュ" value={`${compact(current.input.total)} / ${compact(current.output.total)}`}
+    sub={`入力のうちキャッシュ ${fmt(current.cached.total)} tokens（${fmt(current.cached.count)} / ${fmt(current.updates)} 記録）`}/>
+   <Stat label="観測タスク / 完了" value={task.covered?`${fmt(task.count)} / ${fmt(task.completed)}`:'—'}
+    sub={task.covered?'期間内のメイン Codex ターン':'開始 ID を確認できるメイン Codex セッションなし'}/>
+   <Stat label="1セッションあたりのタスク数" value={task.averagePerSession===null?'—':metricNumber(task.averagePerSession)+' 件'}
+    sub={`期間内開始 ${fmt(task.count)} タスク / ${fmt(task.sessions)} セッション`}/>
+   <Stat label="タスク当たりの平均トークン" value={compact(task.average)}
+    sub={`期間内完了・総量既知 ${fmt(task.eligible)} / ${fmt(task.count)} タスク`}/>
+   <Stat label="キャッシュ読出率" value={pct(current.cacheRate)}
+    sub={`入力・読出の取得 ${fmt(current.cacheEligible)} / ${fmt(current.updates)} 更新`}/>
   </div>
-  <section className="panel"><h3>利用量の推移</h3><p className="muted">期間別の総トークン使用量（記録分）。区間を選んで作業や行動を調べられます。</p>
-   <TrendCharts data={records.tokens.length?data.usage:[]} options={{height:290,axes:{left:{title:'トークン'}}}} onPoint={data.validBuckets.length?pick:undefined}/>
-   {data.validBuckets.length>0&&<div className="analysis-links">
-    <Autocomplete size="small" options={data.validBuckets} value={selected||null} onChange={(_,key)=>onChoice(key??'')}
-     filterOptions={filterBuckets}
-     renderInput={props=><TextField {...props} label="掘り下げる集計区間（JST）"/>}/>
-    <Button size="small" disabled={!selected} onClick={()=>onDrill('work',{key:selected,unit})}>開発プロセスを調べる</Button>
-    <Button size="small" disabled={!selected} onClick={()=>onDrill('behavior',{key:selected,unit})}>行動を調べる</Button>
+  <section className="panel">
+   <h3>日別の利用量（JST）</h3>
+   <TrendCharts data={current.updates?data:[]} options={{height:290,axes:{left:{title:'トークン'}}}} onPoint={valid.length?onChoice:undefined}/>
+   {valid.length>0&&<div className="analysis-links">
+    <Autocomplete size="small" options={valid} value={selected||null} onChange={(_,key)=>onChoice(key??'')}
+     filterOptions={filterBuckets} renderInput={props=><TextField {...props} label="掘り下げる集計区間（JST）"/>}/>
+    <Button size="small" disabled={!selected} onClick={()=>onDrill('work',{key:selected,unit})}>区間の作業を調べる</Button>
+    <Button size="small" disabled={!selected} onClick={()=>onDrill('behavior',{key:selected,unit})}>区間の操作を調べる</Button>
    </div>}
   </section>
-  <section className="panel"><h3>ユーザーの操作量</h3>
-   <p className="muted">識別済みメインセッションの指示記録。棒は初回指示と追加指示、線は合計件数です。</p>
-   {data.hasInstructions?<TrendCharts data={data.userSeries} options={{height:290,axes:{left:{title:'件'}}}} stack/>:<p>選択期間に明示的な指示記録がありません。取得状況はデータ管理で確認できます。</p>}
-  </section>
-  <details><summary>入力・出力・キャッシュの内訳</summary>
-   <section className="panel"><h3>入力トークン使用量</h3><p className="muted">内訳が判明している記録分。</p>{records.tokens.length?<StackedBarChart data={data.cache} options={{height:290,axes:{left:{title:'トークン'}}}}/>:<p>対象データがありません</p>}</section>
-   <section className="panel"><h3>出力トークン</h3><p className="muted">推論は出力の内数。</p>{records.tokens.length?<SimpleBarChart data={data.output} options={{height:290,axes:{left:{title:'トークン'}}}}/>:<p>対象データがありません</p>}</section>
-  </details>
  </>;
 }

@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
-    "test": "node test-work.mjs && node test-similarity.mjs && node test-v29.mjs && node test-ui.mjs"
+    "build": "vite build && npm run build:server",
+    "test": "node test-work.mjs && node test-similarity.mjs && node test-v29.mjs && node test-ui.mjs",
+    "build:server": "vite build --ssr server/index.ts --outDir .analysis-build"
   },
   "dependencies": {
     "react": "^18.3.1",

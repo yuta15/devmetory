@@ -17,7 +17,7 @@ from ._work import (
     verification_evidence,
 )
 
-BEHAVIOR_VERSION = 12
+BEHAVIOR_VERSION = 14
 
 __all__ = (
     'ANALYSIS_VERSION', 'BEHAVIOR_VERSION', 'FILE_CATEGORIES', 'INTENT_PATTERNS',

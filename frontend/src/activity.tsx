@@ -1,6 +1,7 @@
 import React from 'react';import {SimpleBarChart} from './charts';
 export type Activity={session_id:string,line_no:number,timestamp:string,kind:string,name:string|null,call_id:string|null,model:string|null,effort:string|null,cwd:string};export type Agent={session_id:string,parent_id:string|null,role:string|null,source:string|null};
-export const agentKind=(a?:Agent)=>a?.parent_id||a?.source==='subagent'?'子エージェント':a&&['cli','vscode','exec','appServer','app_server'].includes(a.source||'')?'メインセッション':'種別不明';
+import {agentKind} from './agent-kind';
+export {agentKind} from './agent-kind';
 const count=(a:any[],key:(x:any)=>string)=>{const m=new Map<string,number>();for(const x of a){const k=key(x);m.set(k,(m.get(k)||0)+1)}return [...m].map(([key,value])=>({key,value,group:'件数'})).sort((a,b)=>b.value-a.value)};
 const day=(x:Activity)=>new Date(Date.parse(x.timestamp)+9*3600000).toISOString().slice(0,10);
 function Card({title,desc,data,unit='件',note}:any){const max=[...data].sort((a,b)=>b.value-a.value)[0];return <section className="panel"><h3>{title}</h3><p className="muted">{desc}</p>{data.length?<SimpleBarChart data={data} options={{axes:{left:{title:unit}}}}/>:<p>該当する記録なし（未記録の場合も含む）</p>}<div className="insight"><strong>観測結果</strong><p>{max?`${max.key} が最大：${max.value.toLocaleString()} ${unit}。`:'判定できるデータがありません。'}</p><strong>解釈</strong><p>{note}</p></div></section>}

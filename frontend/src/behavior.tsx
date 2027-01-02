@@ -2,18 +2,22 @@ import React,{useMemo} from 'react';
 import {pearson,spearman} from './statistics';
 import {Button} from '@mui/material';
 import {SimpleBarChart} from './charts';
-import {behaviorNames,type Action} from './behavior-analysis';
+import {operationName,type Action} from './behavior-analysis';
+import type {Metrics} from './analysis-api';
 import type {Agent} from './activity';
 
 type BehaviorProps={
  actions:Action[];
+ operations?:Metrics['operations'];
  agents:Agent[];
  covered:number;
  totals:Record<string,number>;
  diagnosticsOnly?:boolean;
+ showFileList?:boolean;
+ references?:React.ReactNode;
  onSelectKind?:(kind:string)=>void;
 };
-export function Behavior({actions,agents,covered,totals,diagnosticsOnly=false,onSelectKind}:BehaviorProps){
+export function Behavior({actions,operations:summary,agents,covered,totals,diagnosticsOnly=false,showFileList=true,references,onSelectKind}:BehaviorProps){
  const data=useMemo(()=>{
   const counts=new Map<string,number>();
   const files=new Map<string,{count:number;ids:Set<string>}>();
@@ -39,8 +43,8 @@ export function Behavior({actions,agents,covered,totals,diagnosticsOnly=false,on
   return {counts,files:[...files].sort((a,b)=>b[1].count-a[1].count),pairs};
  },[actions,agents,diagnosticsOnly]);
  if(diagnosticsOnly)return <Diagnostics actions={actions}/>;
- if(!actions.length)return <section className="panel"><p>選択条件に該当する行動記録がありません。</p></section>;
- const operations=Object.entries(behaviorNames).map(([kind,label])=>({kind,label,count:data.counts.get(kind)??0}));
+ if(!actions.length)return <><section className="panel"><p>選択条件に該当する行動記録がありません。</p></section>{references}</>;
+ const operations=(summary??[]).map(row=>({...row,label:operationName(row.kind)}));
  const reported=data.counts.get('tool_call')??0;
  const identified=data.counts.get('classified_tool')??0;
  const selectLabel=(label:string)=>{
@@ -50,22 +54,21 @@ export function Behavior({actions,agents,covered,totals,diagnosticsOnly=false,on
  return <>
   <section className="panel">
    <h3>行動分析</h3>
-   <p className="muted">解析済み {covered.toLocaleString()} セッション。構造化完了イベントを優先（重複除外）。旧ログは静的ツール参照。コマンド内の操作は構文から推定します。</p>
-   <p>外側ツール呼出の識別率 {reported?(100*identified/reported).toFixed(1)+'%':'—'}（静的解析で少なくとも一操作を識別できた呼出の割合）</p>
+   <p className="muted">解析済み {covered.toLocaleString()} セッション。構造化完了イベントを優先し、旧ログは静的識別。構成比の分母は複合コマンドからの複数操作と未分類を含む全操作です。</p>
+   <p>外側ツール呼出の識別率 {reported?(100*identified/reported).toFixed(1)+'%':'—'}（操作を1件以上識別した呼出の割合）</p>
    <p>読込対象 {covered?data.files.length:'—'} 種類</p>
-   {onSelectKind&&<p className="muted">棒または件数から、その操作を記録したセッションを調べられます。</p>}
    <SimpleBarChart data={operations.map(({label,count})=>({key:label,group:'操作数',value:count}))}
     options={{horizontal:true,height:Math.max(520,operations.length*27),unit:'件数'}} onPoint={onSelectKind&&selectLabel}/>
    <details><summary>操作種別の件数からセッションを調べる</summary>
-    <table><thead><tr><th>操作種別</th><th>件数</th></tr></thead><tbody>{operations.map(({kind,label,count})=><tr key={kind}>
-     <td>{label}</td><td>{onSelectKind&&count>0?<Button size="small" aria-label={`${label}を記録したセッションを開く`} onClick={()=>onSelectKind(kind)}>{count.toLocaleString()}</Button>:count.toLocaleString()}</td>
+    <table><thead><tr><th>操作種別</th><th>件数</th><th>構成比</th></tr></thead><tbody>{operations.map(({kind,label,count,share})=><tr key={kind}>
+     <td>{label}</td><td>{onSelectKind&&count>0?<Button size="small" aria-label={`${label}を記録したセッションを開く`} onClick={()=>onSelectKind(kind)}>{count.toLocaleString()}</Button>:count.toLocaleString()}</td><td>{(share*100).toFixed(1)}%</td>
     </tr>)}</tbody></table>
    </details>
    <p>内部ツール参照数：{(data.counts.get('inner_tool')??0).toLocaleString()}</p>
-   <p>検索・読込が多い場合は情報収集の負荷を確認します。未分類の割合も考慮してください。</p>
   </section>
+  {references}
   <AgentOperations actions={actions}/>
-  <section className="panel"><h3>構造化イベントの実行結果</h3><p>重複を除いた完了イベント。完了状態は実装品質とは異なります。旧ログは対象外。記録時間の合計には並列処理の重複が含まれます。</p>
+  <section className="panel"><h3>構造化イベントの実行結果</h3><p>重複を除いた完了イベントのみ。記録時間は並行処理の重複を含みます。</p>
    <table><thead><tr><th>イベント</th><th>観測数</th><th>completed</th><th>failed</th><th>記録時間合計 (秒)</th></tr></thead><tbody>
     {[...new Set(actions.filter(row=>row.kind==='observed_event').map(row=>row.target))].map(target=>{
      const events=actions.filter(row=>row.target===target);
@@ -78,11 +81,11 @@ export function Behavior({actions,agents,covered,totals,diagnosticsOnly=false,on
    </tbody></table>
   </section>
   <Details actions={actions} totals={totals}/>
-  <section className="panel"><h3>読込対象の上位30件</h3><p>同じファイルへの参照集中を確認できます。重複が無駄とは限りません。</p>
+  {showFileList&&<section className="panel"><h3>読込対象の上位30件</h3>
    <table><thead><tr><th>パス</th><th>回数</th><th>セッション数</th></tr></thead><tbody>{data.files.slice(0,30).map(([path,file])=><tr key={path}>
     <td style={{overflowWrap:'anywhere'}}>{path}</td><td>{file.count.toLocaleString()}</td><td>{file.ids.size}</td>
    </tr>)}</tbody></table>
-  </section>
+  </section>}
   <section className="panel"><h3>親子間の読込重複</h3><p>両方の読込対象が識別できた親子のみ。子の読込対象に占める共通割合とJaccard類似度。</p>
    <table><thead><tr><th>親</th><th>子</th><th>共通数</th><th>子の共通割合</th><th>Jaccard</th></tr></thead><tbody>{data.pairs.map(pair=><tr key={pair.id}>
     <td>{pair.parent.slice(0,12)}</td><td>{pair.id.slice(0,12)}</td><td>{pair.common}</td><td>{pair.ratio.toFixed(1)}%</td><td>{pair.jaccard.toFixed(1)}%</td>

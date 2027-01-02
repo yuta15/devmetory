@@ -38,12 +38,13 @@ export function chartOptions(data:any[],options:any,kind='bar',stack=false,dark=
   animation:false,
   color:['#3478d4','#e68a39','#6d65bd','#299d85','#c85e80','#638b3d','#a96cc2','#8294a8','#a66c36','#5aafc2'],
   textStyle:{color},
-  tooltip:{trigger:scatter?'item':'axis',renderMode:'richText'},
+  tooltip:{trigger:scatter?'item':'axis',renderMode:'richText',...options?.tooltip},
   legend:{show:series.length>1,type:'scroll',bottom:0,textStyle:{color},...(overlay?{selectedMode:false}:{})},
   grid:{left:horizontal?10:42,right:32,top:38,bottom:65,containLabel:true},
   xAxis:horizontal?{
-   type:'value',name:options?.unit??'件数',
-   axisLabel:{color,formatter:(v:number)=>v.toLocaleString('ja-JP',{maximumFractionDigits:1})},
+   type:'value',name:options?.unit??'件数',max:options?.xMax,minInterval:options?.xMinInterval,
+   ...(options?.centerXAxisName?{nameLocation:'middle',nameGap:28}:{}),
+   axisLabel:{color,formatter:options?.xAxisLabelFormatter??((v:number)=>v.toLocaleString('ja-JP',{maximumFractionDigits:1}))},
   }:{
    type:scatter?'value':'category',data:scatter?undefined:keys,
    axisLabel:{color,rotate:0,hideOverlap:true,interval:Math.max(0,Math.ceil(keys.length/10)-1),

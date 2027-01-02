@@ -15,7 +15,7 @@ v31 の分析契約を複数の収集元で使用する。物理スキーマの�
 
 セッションの置換と外部キーで連動する削除は1トランザクションで行う。付加情報は活動、行動、指示特徴量のステージごとにセーブポイントで保護する。ステージ失敗時はその部分を戻し、次の収集で補う。解析中に元ファイルが変わった場合はセッション全体の置換を戻す。
 
-検証と監査サンプルは読み取り専用 SQL モデルを使い、一連の照会を同じ読取トランザクションで実行する。ブラウザは同じテーブル・ビュー契約を持つ公開用コピーを参照する。配信処理は DB ロック中に品質表を記録し、エラーがなければ SQLite のバックアップを各配置先へアトミックに置く。
+検証と監査サンプルは読み取り専用 SQL モデルを使い、一連の照会を同じ読取トランザクションで実行する。分析サーバーの読み取りモジュールは同じテーブル・ビュー契約を持つ公開用コピーを参照する。配信処理は DB ロック中に品質表を記録し、エラーがなければ SQLite のバックアップを各配置先へアトミックに置く。
 
 ## 1. データの粒度
 
@@ -62,7 +62,7 @@ INTEGER/TEXTはSQLiteの宣言型。下記に挙げた列名はv31実装と対�
 | usage_activity_links | (session_id,event_no,line_no) PK、(session_id,event_no) FK、ON DELETE CASCADE | line_no は関連する操作の根拠行、method は codex_window または assistant_response。使用量は token_usage_events に保持 |
 | agent_meta | session_id PK | session_id、parent_id、role、source は TEXT |
 | activity | (session_id,line_no) PK | session_id TEXT、line_no INTEGER、timestamp/kind/name/call_id/model/effort TEXT |
-| behavior_meta | session_id PK | session_id TEXT、version INTEGER（v31時点10） |
+| behavior_meta | session_id PK | session_id TEXT、version INTEGER（現行12） |
 | behavior | 明示PKなし | session_id TEXT、line_no INTEGER、timestamp/kind/target TEXT、amount INTEGER。1ログ行から複数行生成 |
 | structured_events | (session_id,line_no) PK | session_id TEXT、line_no INTEGER、thread_id/item_id/turn_id/event_type/timestamp TEXT、started_ms/completed_ms INTEGER、status TEXT、exit_code INTEGER、fingerprint TEXT |
 | work_file_events | (session_id,line_no,operation,path) PK | session_id TEXT、line_no INTEGER、timestamp/operation/path/category/scope/evidence TEXT（全列NOT NULL）。operationはread/edit、evidenceはobserved/static |
@@ -106,7 +106,7 @@ rawな構造化イベントを保持したまま分析ビューで重複を抑�
 | `process_workdir` | Git 操作の起点ディレクトリ | NULL |
 | `process_agent_target` | 構造化記録の対象セッション ID | NULL |
 
-コマンド・メッセージ・結果の本文は工程分析用に保存しない。関連する先行行が正本ビューで除外された場合、ブラウザはその対応による改善候補を作らない。
+コマンド・メッセージ・結果の本文は工程分析用に保存しない。関連する先行行が正本ビューで除外された場合、分析サーバーはその対応による改善候補を作らない。
 
 ## 4. トークンの意味
 
@@ -152,3 +152,26 @@ behavior.kind、target、amountは意味が種別によって異なる。例: `r
 | 実行環境・出典 | origin_id + agent + native_id、元ログパス、行番号 | 同じ契約。端末名、CI ID、組織は集約時に明示登録する |
 
 Claude Code の総入力は通常入力、キャッシュ読み込み、キャッシュ書き込みの合計。全項目が非負整数で揃う場合にだけ入力量を確定し、総量は入力と出力が揃う場合に確定する。キャッシュ列は入力の内数。記録がない内訳は NULL のまま保持する。ストリーミングの最終 usage を採用する規則はローカル記録に限る。セッションを跨ぐフォークや先行履歴の再掲を一般的に識別する保証はない。分析画面で収集元を絞れる。 [設計判断と調査資料](../adr/0008-agent-adapters-and-hooks.md)
+
+## 観測境界の追加案
+
+物理テーブル名・版は初回の収集実装時に決める。次の論理契約を追加し、既存の使用量と正本ビューは基準として維持する。
+
+| 投影 | 識別・保持する情報 |
+|---|---|
+| 観測ターン | DB 系統・収集元・ネイティブスレッド ID・ネイティブターン ID。開始・終了の時刻と出典行、終了・中断・片端欠損・競合の状態。Codex では開始・終了・中断を同じスレッドと turn_id で対応付け、正本の順序と競合を検証する。ID が足りない境界は証跡として保持し、確定ターン件数に入れない |
+| 作業とターンの所属 | 明示的な作業 ID と名前空間がある場合だけ、複数の観測ターンを結ぶ。所属の出典・方法・版を記録。対応がない場合の表示単位は観測ターンまたはセッション |
+| 委譲関係 | 起点の正本操作と親ターン、受け手のスレッド、照合できる場合は受け手のターン、関係種別、出典行。親 ID はスレッド間の関係。委譲元ターンは正本呼出の turn_id と受け手識別子を根拠にし、受け手のターンは独立して照合する |
+| 使用量・操作の所属 | 使用量は既存の `(session_id,event_no)`、操作は正本の根拠行を参照。明示 ID、検証済みの境界照合、曖昧、未帰属を識別。帰属はイベントあたり高々1件。複数候補は一つに配分せず、候補根拠と未帰属の使用量を区別 |
+| コンテキスト観測 | 出典行と時刻、モデル・ターン/リクエストの関連、報告上限、直接占有量、圧縮種別。取得できる値だけ保持し、圧縮の同一性を確認できた表現のみ統合 |
+
+ログ形式の解釈は各アダプターが行い、公開正規化行に出典を付与する。storage が既存の置換トランザクションでセッション内の投影を更新する。クロスセッション関係は読取モデルで突合し、収集順に依存せず、孤立・循環・競合では帰属を確定しない。子の自己使用量を正本イベントから一度数え、親への既包含・履歴再掲・所有不明の区間が解決しない場合はタスク全体値を出さず、観測範囲を示す。終了・中断はログ上のライフサイクルとして扱う。再開は同じ ID の証跡を更新し、新しい ID の作業所属は明示根拠を待つ。Hook は収集開始の通知として扱う。旧データは未取得として読めるようにし、追加投影はセッション単位で再収集する。ログ本文、ツール引数や出力を追加保存しない。
+
+
+Codex アダプター版2から、開始・終了・中断の活動行では `activity.call_id` に検証可能な非空のターン ID を格納する。ツール行の `call_id` は既存の呼出 ID で、行種別によって識別する。旧投影ではターン ID は欠損で、再収集後に取得できる。行動投影版13ではリリースと要件整理の工程手がかりを追加した。既存テーブルの列は変わらない。
+
+### タスク画面で使う観測行
+
+タスク ID は `activity.call_id`、用途ごとの一意な参照は `session_id` と開始行を使う。タスクの消費量、時間、操作集計は分析サーバーで導出する。ファイルの正規化パスは既存の `analysis_work_files` で照合し、`analysis_behavior` の同一行・同一パスの読込・編集出現数を使って反復を保持する。
+
+分類版14は `behavior` に `read_bytes` を追加する。 `target` は対応する読込ファイルの正規化パス、`amount` はログに記録された出力の UTF-8 バイト数。構造化イベントの正本選択は `analysis_behavior` で適用する。測定可能な空出力は 0、粒度や対応が足りない読込には行を作らない。既存の SQLite テーブルとセッション単位の置換を利用する。

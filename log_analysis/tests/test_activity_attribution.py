@@ -112,6 +112,27 @@ class ActivityAttributionTest(unittest.TestCase):
                 self.assertEqual(reader.foreign_key_violations(), 0)
             self.assertNotIn(b'PRIVATE', db.read_bytes())
 
+    def test_codex_normalizes_turn_boundaries_for_task_analysis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / 'sessions'
+            db = root / 'data.sqlite3'
+            write_rows(logs / 'run.jsonl', [
+                codex_rows(root)[0],
+                codex_event('event_msg', 'task_started', turn_id='one'),
+                codex_event('event_msg', 'turn_complete', turn_id='one'),
+                codex_event('event_msg', 'turn_started', turn_id='two'),
+                codex_event('event_msg', 'turn_complete', turn_id='two', error={'message': 'PRIVATE'}),
+                codex_event('event_msg', 'task_started'),
+            ])
+            self.assertEqual(collect(logs, db=db)['inserted'], 1)
+            with open_read_model(db) as reader:
+                self.assertEqual(list(reader.rows('SELECT kind,call_id FROM activity ORDER BY line_no')), [
+                    ('task_started', 'one'), ('turn_complete', 'one'),
+                    ('turn_started', 'two'), ('turn_aborted', 'two'), ('task_started', None),
+                ])
+            self.assertNotIn(b'PRIVATE', db.read_bytes())
+
     def test_claude_response_links_all_streamed_tools_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
